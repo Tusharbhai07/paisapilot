@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -38,6 +39,9 @@ class AppState extends ChangeNotifier {
   Map<String, List<ChatMsg>> chats = {};
   bool loaded = false;
   bool onboarded = false;
+  Timer? _fxTimer;
+  Timer? _saveTimer;
+  AppLifecycleListener? _lifecycle;
 
   // Updates
   String? rulesJson; // last good rules downloaded from GitHub
@@ -70,6 +74,15 @@ class AppState extends ChangeNotifier {
     loaded = true;
     notifyListeners();
     refreshFx();
+    // Keep the rate live while the app is open.
+    _fxTimer?.cancel();
+    _fxTimer = Timer.periodic(const Duration(minutes: 10), (_) => refreshFx());
+    // Save pending edits when leaving the app; fresh rate when coming back.
+    _lifecycle ??= AppLifecycleListener(
+      onPause: flush,
+      onDetach: flush,
+      onResume: refreshFx,
+    );
     refreshRules();
     checkForUpdate();
   }
@@ -143,8 +156,19 @@ class AppState extends ChangeNotifier {
     return const JsonEncoder.withIndent('  ').convert(j);
   }
 
+  /// Updates the screen immediately; writes to disk shortly after the last
+  /// change, so typing in a field doesn't rewrite the whole file per keystroke.
   Future<void> save() async {
     notifyListeners();
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 600), flush);
+  }
+
+  /// Writes any pending changes to disk now (also called when the app
+  /// goes to the background).
+  Future<void> flush() async {
+    _saveTimer?.cancel();
+    _saveTimer = null;
     try {
       final f = await _file();
       await f.writeAsString(jsonEncode(toJson()));

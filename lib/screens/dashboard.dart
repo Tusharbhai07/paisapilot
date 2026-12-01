@@ -5,7 +5,11 @@ import '../main.dart' show ProfileMenu;
 import '../models.dart';
 import '../state.dart';
 import '../widgets/common.dart';
+import '../widgets/category_style.dart';
+import '../widgets/donut_chart.dart';
 import '../widgets/line_chart.dart';
+import '../widgets/txn_tile.dart';
+import 'transactions.dart' show openTxnEditor, importStatement;
 
 class DashboardScreen extends StatelessWidget {
   const DashboardScreen({super.key});
@@ -36,12 +40,27 @@ class DashboardScreen extends StatelessWidget {
       }
     }
 
+    final spentNow = spend.values.fold(0.0, (a, b) => a + b);
+    final sentNow = s.monthGoalTransfers(now);
+    final leftNow = th.monthlyNet - spentNow - sentNow;
+    final recent = [...p.txns]..sort((a, b) => b.date.compareTo(a.date));
+    final segs = items.where((e) => e.$2 > 0).toList();
+    final hour = now.hour;
+    final greet = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+    const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
     return Scaffold(
       appBar: AppBar(
-        title: Text('Hi, ${p.name}'),
+        toolbarHeight: 72,
+        title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(greet,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: cs.onSurfaceVariant, fontWeight: FontWeight.w500)),
+          Text(p.name),
+        ]),
         actions: [
           ActionChip(
-            avatar: const Icon(Icons.currency_exchange, size: 16),
+            avatar: const Icon(Icons.currency_exchange_rounded, size: 16),
             label: Text('₹${s.audInr.toStringAsFixed(2)}'),
             tooltip: 'Tap to refresh live AUD→INR',
             onPressed: () async {
@@ -49,7 +68,7 @@ class DashboardScreen extends StatelessWidget {
               if (context.mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                     content: Text(ok
-                        ? 'Rate updated: 1 AUD = ₹${s.audInr.toStringAsFixed(2)} (${s.fxSource})'
+                        ? '1 AUD = ₹${s.audInr.toStringAsFixed(2)} · ${s.fxSource} · ${TimeOfDay.fromDateTime(s.fxUpdated ?? DateTime.now()).format(context)}'
                         : s.fxManual
                             ? 'Manual rate is on (Settings).'
                             : 'Could not reach rate API; using last saved rate.')));
@@ -65,39 +84,123 @@ class DashboardScreen extends StatelessWidget {
         child: ListView(
           padding: const EdgeInsets.only(bottom: 24),
           children: [
-            SectionCard(
-              title: 'Monthly cash flow',
-              child: Column(children: [
-                StatRow([
-                  Stat('Take-home', aud(th.monthlyNet),
-                      sub: !s.salaryStarted
-                          ? 'before salary starts'
-                          : p.grossSalaryAud > 0
-                              ? 'from ${aud(p.grossSalaryAud)}/yr'
-                              : 'set salary in Settings'),
-                  Stat('Spending', aud(s.avgMonthlySpend),
-                      sub: p.txns.isEmpty ? 'your estimate' : '3-month avg'),
-                  Stat('Surplus', aud(s.currentSurplusAud),
-                      color: s.currentSurplusAud < 0 ? cs.error : cs.primary,
-                      sub: '≈ ${formatMoney(s.currentSurplusAud * s.audInr, 'INR', compact: true)}'),
+            // ---------------------------------------------------------- hero
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(26),
+                  gradient: const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [Color(0xFF0F7B6C), Color(0xFF0B5E66)],
+                  ),
+                ),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Spent in ${monthNames[now.month - 1]}',
+                      style: const TextStyle(color: Colors.white70, fontSize: 14)),
+                  const SizedBox(height: 4),
+                  Text(aud(spentNow),
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 36,
+                          fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 14),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: LinearProgressIndicator(
+                      value: th.monthlyNet > 0
+                          ? ((spentNow + sentNow) / th.monthlyNet).clamp(0.0, 1.0)
+                          : 0.0,
+                      minHeight: 8,
+                      backgroundColor: Colors.white24,
+                      color: leftNow < 0 ? const Color(0xFFFFB4A9) : Colors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Row(children: [
+                    _HeroStat('Take-home', aud(th.monthlyNet)),
+                    _HeroStat('Sent to India', aud(sentNow)),
+                    _HeroStat('Left', aud(leftNow), warn: leftNow < 0),
+                  ]),
                 ]),
-                if (!s.salaryStarted && p.grossSalaryAud > 0) ...[
-                  const SizedBox(height: 12),
-                  Callout(
-                      'Salary starts in ${formatMonths(s.monthsUntilSalary)}. Then take-home becomes ${aud(steady.monthlyNet)}/month and your surplus ${aud(s.monthlySurplusAud)}. Goal plans already assume saving starts then.'),
-                ],
-                if (p.tax.auTempResident && !p.tax.medicareExempt && s.medicareSavingIfExempt > 0) ...[
-                  const SizedBox(height: 12),
-                  Callout(
-                      'You may be able to skip the Medicare levy (about ${aud(s.medicareSavingIfExempt)}/year). See Tax → Australia.'),
-                ],
-                if (p.grossSalaryAud == 0) ...[
-                  const SizedBox(height: 12),
-                  const Callout(
-                      'Add your salary (even an expected Feb start salary) in Settings so the plans use real numbers.'),
-                ],
+              ),
+            ),
+            // ------------------------------------------------- quick actions
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+              child: Row(children: [
+                _QuickAction(
+                    icon: Icons.add_rounded,
+                    label: 'Expense',
+                    onTap: () => openTxnEditor(context)),
+                _QuickAction(
+                    icon: Icons.currency_rupee_rounded,
+                    label: 'Send home',
+                    onTap: () =>
+                        openTxnEditor(context, category: 'Remittance to India')),
+                _QuickAction(
+                    icon: Icons.upload_file_rounded,
+                    label: 'Statement',
+                    onTap: () => importStatement(context)),
+                _QuickAction(
+                    icon: Icons.payments_rounded,
+                    label: 'Income',
+                    onTap: () => openTxnEditor(context, category: 'Income')),
               ]),
             ),
+            // ------------------------------------------- spending breakdown
+            SectionCard(
+              title: 'Spending this month',
+              child: segs.isEmpty
+                  ? Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Text(
+                          p.txns.isEmpty
+                              ? 'Add an expense or import a bank statement to see where your money goes.'
+                              : 'No spending recorded this month yet.',
+                          style: TextStyle(color: cs.onSurfaceVariant)),
+                    )
+                  : Column(children: [
+                      Center(
+                        child: DonutChart(
+                          segments: [
+                            for (final e in segs) (e.$2, catStyle(e.$1).color)
+                          ],
+                          centerTitle: formatMoney(spentNow, 'AUD', compact: true),
+                          centerSub: '${segs.length} categories',
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      for (final (cat, v, budget) in items)
+                        _CategoryRow(
+                          category: cat,
+                          amount: v,
+                          budget: budget,
+                          share: spentNow > 0 ? v / spentNow : 0,
+                        ),
+                    ]),
+            ),
+            // ----------------------------------------------- recent activity
+            if (recent.isNotEmpty)
+              SectionCard(
+                title: 'Recent',
+                child: Column(children: [
+                  for (final x in recent.take(5))
+                    TxnTile(x, onTap: () => openTxnEditor(context, existing: x)),
+                ]),
+              ),
+            // ------------------------------------------------- notices
+            if (!s.salaryStarted && p.grossSalaryAud > 0)
+              _Notice(
+                  'Salary starts in ${formatMonths(s.monthsUntilSalary)}. Then take-home becomes ${aud(steady.monthlyNet)}/month and your surplus ${aud(s.monthlySurplusAud)}. Goal plans already assume saving starts then.'),
+            if (p.tax.auTempResident && !p.tax.medicareExempt && s.medicareSavingIfExempt > 0)
+              _Notice(
+                  'You may be able to skip the Medicare levy (about ${aud(s.medicareSavingIfExempt)}/year). See Tax → Australia.'),
+            if (p.grossSalaryAud == 0)
+              const _Notice(
+                  'Add your salary (even an expected Feb start salary) in Settings so the plans use real numbers.'),
             if (nextDeadlines.isNotEmpty)
               SectionCard(
                 title: 'Next tax dates',
@@ -146,16 +249,19 @@ class DashboardScreen extends StatelessWidget {
             if (p.loan.enabled) _LoanCard(),
             if (p.home.enabled) _HomeCard(),
             SectionCard(
-              title: 'This month by category',
-              child: BarList(items: items, fmt: aud),
-            ),
-            SectionCard(
               title: 'Accounts',
               child: Column(children: [
                 for (final a in p.accounts)
                   ListTile(
                     contentPadding: EdgeInsets.zero,
-                    leading: Icon(_icon(a.kind)),
+                    leading: Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                          color: cs.primaryContainer,
+                          borderRadius: BorderRadius.circular(13)),
+                      child: Icon(_icon(a.kind), color: cs.onPrimaryContainer),
+                    ),
                     title: Text(a.name),
                     subtitle: Text(a.kind.label),
                     trailing: Column(
@@ -175,7 +281,11 @@ class DashboardScreen extends StatelessWidget {
             ),
             SectionCard(
               title: 'NRE vs NRO, quick rules',
-              child: const Column(children: [
+              child: const ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                title: Text('Where should my money go?'),
+                childrenPadding: EdgeInsets.only(bottom: 8),
+                children: [
                 Callout(
                     'Send your Australian salary to your NRE account. NRE money is fully repatriable and its interest is tax-free in India.'),
                 SizedBox(height: 8),
@@ -293,4 +403,122 @@ class _HomeCard extends StatelessWidget {
       ]),
     );
   }
+}
+
+
+class _HeroStat extends StatelessWidget {
+  final String label;
+  final String value;
+  final bool warn;
+  const _HeroStat(this.label, this.value, {this.warn = false});
+  @override
+  Widget build(BuildContext context) => Expanded(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(label, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+          const SizedBox(height: 2),
+          Text(value,
+              style: TextStyle(
+                  color: warn ? const Color(0xFFFFB4A9) : Colors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700)),
+        ]),
+      );
+}
+
+class _QuickAction extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  const _QuickAction({required this.icon, required this.label, required this.onTap});
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Expanded(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(18),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Column(children: [
+            Container(
+              width: 52,
+              height: 52,
+              decoration: BoxDecoration(
+                  color: Theme.of(context).cardTheme.color,
+                  borderRadius: BorderRadius.circular(18)),
+              child: Icon(icon, color: cs.primary),
+            ),
+            const SizedBox(height: 6),
+            Text(label,
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+class _CategoryRow extends StatelessWidget {
+  final String category;
+  final double amount;
+  final double? budget;
+  final double share;
+  const _CategoryRow(
+      {required this.category,
+      required this.amount,
+      required this.budget,
+      required this.share});
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final st = catStyle(category);
+    final over = budget != null && amount > budget!;
+    final progress = budget != null && budget! > 0
+        ? (amount / budget!).clamp(0.0, 1.0)
+        : share.clamp(0.0, 1.0);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(children: [
+        CatIcon(category, size: 36),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Expanded(
+                  child: Text(category,
+                      style: const TextStyle(fontWeight: FontWeight.w600))),
+              Text(
+                budget != null
+                    ? '${formatMoney(amount, 'AUD')} / ${formatMoney(budget!, 'AUD')}'
+                    : formatMoney(amount, 'AUD'),
+                style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: over ? t.colorScheme.error : null),
+              ),
+            ]),
+            const SizedBox(height: 6),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: LinearProgressIndicator(
+                value: progress.toDouble(),
+                minHeight: 6,
+                color: over ? t.colorScheme.error : st.color,
+                backgroundColor: st.color.withValues(alpha: 0.12),
+              ),
+            ),
+          ]),
+        ),
+      ]),
+    );
+  }
+}
+
+class _Notice extends StatelessWidget {
+  final String text;
+  const _Notice(this.text);
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+        child: Callout(text),
+      );
 }

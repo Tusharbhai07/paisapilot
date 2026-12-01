@@ -10,6 +10,83 @@ import '../models.dart';
 import '../services/categorizer.dart';
 import '../services/csv_import.dart';
 import '../state.dart';
+import '../widgets/category_style.dart';
+import '../widgets/txn_tile.dart';
+
+/// Opens the add/edit sheet. [category] pre-selects a category for new ones.
+Future<void> openTxnEditor(BuildContext context,
+    {Txn? existing, String? category}) async {
+  final s = AppScope.of(context);
+  if (s.p.accounts.isEmpty) return;
+  await showModalBottomSheet(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    useSafeArea: true,
+    builder: (_) => TxnEditor(existing: existing, initialCategory: category),
+  );
+}
+
+/// Pick a bank statement CSV and import it into an account.
+Future<void> importStatement(BuildContext context) async {
+  final s = AppScope.of(context);
+  final messenger = ScaffoldMessenger.of(context);
+  if (s.p.accounts.isEmpty) return;
+  final res = await FilePicker.platform.pickFiles(
+    type: FileType.custom,
+    allowedExtensions: ['csv', 'txt'],
+    withData: true,
+  );
+  if (res == null || res.files.isEmpty) return;
+  final f = res.files.first;
+  String text;
+  try {
+    if (f.bytes != null) {
+      text = utf8.decode(f.bytes!, allowMalformed: true);
+    } else if (f.path != null) {
+      text = await File(f.path!).readAsString();
+    } else {
+      return;
+    }
+  } catch (e) {
+    messenger.showSnackBar(SnackBar(content: Text('Could not read file: $e')));
+    return;
+  }
+  if (!context.mounted) return;
+  final accountId = await showModalBottomSheet<String>(
+    context: context,
+    showDragHandle: true,
+    builder: (ctx) => SafeArea(
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Padding(
+          padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
+          child: Text('Import into which account?',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+        ),
+        for (final a in s.p.accounts.where((a) => a.kind != AccountKind.loan))
+          ListTile(
+            leading: const Icon(Icons.account_balance_wallet_outlined),
+            title: Text(a.name),
+            subtitle: Text('${a.kind.label} · ${a.currency}'),
+            onTap: () => Navigator.pop(ctx, a.id),
+          ),
+        const SizedBox(height: 12),
+      ]),
+    ),
+  );
+  if (accountId == null) return;
+  final txns = CsvImporter.toTxns(text, accountId);
+  if (txns.isEmpty) {
+    messenger.showSnackBar(const SnackBar(
+        content: Text(
+            'No transactions found. Make sure the file has date and amount columns.')));
+    return;
+  }
+  final added = s.importTxns(txns);
+  messenger.showSnackBar(SnackBar(
+      content: Text(
+          'Imported $added transactions (${txns.length - added} duplicates skipped). Tap any row to fix its category.')));
+}
 
 class TransactionsScreen extends StatefulWidget {
   const TransactionsScreen({super.key});
@@ -25,23 +102,38 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
     final p = s.p;
+    final t = Theme.of(context);
     if (_accountFilter != null && p.accountById(_accountFilter!) == null) {
       _accountFilter = null;
     }
     final list = p.txns
-        .where((t) => _accountFilter == null || t.accountId == _accountFilter)
-        .where((t) =>
+        .where((x) => _accountFilter == null || x.accountId == _accountFilter)
+        .where((x) =>
             _query.isEmpty ||
-            t.description.toLowerCase().contains(_query) ||
-            t.category.toLowerCase().contains(_query))
+            x.description.toLowerCase().contains(_query) ||
+            x.category.toLowerCase().contains(_query))
         .toList()
       ..sort((a, b) => b.date.compareTo(a.date));
 
-    // Group by month.
+    // Group by day.
     final groups = <String, List<Txn>>{};
-    for (final t in list) {
-      final k = '${t.date.year}-${t.date.month.toString().padLeft(2, '0')}';
-      groups.putIfAbsent(k, () => []).add(t);
+    for (final x in list) {
+      final k = x.date.toIso8601String().substring(0, 10);
+      groups.putIfAbsent(k, () => []).add(x);
+    }
+
+    // This month's totals (AUD) for the header.
+    final now = DateTime.now();
+    double inAud = 0, outAud = 0;
+    for (final x in p.txns) {
+      if (x.date.year != now.year || x.date.month != now.month) continue;
+      final cur = p.accountById(x.accountId)?.currency ?? 'AUD';
+      final v = s.toAud(x.amount, cur);
+      if (v >= 0) {
+        inAud += v;
+      } else {
+        outAud += -v;
+      }
     }
 
     return Scaffold(
@@ -49,204 +141,168 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
         title: const Text('Money'),
         actions: [
           IconButton(
-            tooltip: 'Import bank CSV',
-            icon: const Icon(Icons.upload_file),
-            onPressed: () => _import(context),
+            tooltip: 'Import bank statement (CSV)',
+            icon: const Icon(Icons.upload_file_rounded),
+            onPressed: () => importStatement(context),
           ),
           const ProfileMenu(),
           const SizedBox(width: 8),
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: p.accounts.isEmpty ? null : () => _edit(context, null),
-        icon: const Icon(Icons.add),
+        onPressed: p.accounts.isEmpty ? null : () => openTxnEditor(context),
+        icon: const Icon(Icons.add_rounded),
         label: const Text('Add'),
       ),
-      body: Column(children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-          child: TextField(
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
+        children: [
+          Row(children: [
+            Expanded(
+                child: _MiniStat(
+                    label: 'In this month',
+                    value: formatMoney(inAud, 'AUD'),
+                    icon: Icons.south_west_rounded,
+                    color: const Color(0xFF2E7D32))),
+            const SizedBox(width: 12),
+            Expanded(
+                child: _MiniStat(
+                    label: 'Out this month',
+                    value: formatMoney(outAud, 'AUD'),
+                    icon: Icons.north_east_rounded,
+                    color: t.colorScheme.error)),
+          ]),
+          const SizedBox(height: 12),
+          TextField(
             decoration: const InputDecoration(
-              prefixIcon: Icon(Icons.search),
+              prefixIcon: Icon(Icons.search_rounded),
               hintText: 'Search description or category',
-              border: OutlineInputBorder(),
               isDense: true,
             ),
             onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
           ),
-        ),
-        SizedBox(
-          height: 52,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: ChoiceChip(
-                  label: const Text('All'),
-                  selected: _accountFilter == null,
-                  onSelected: (_) => setState(() => _accountFilter = null),
-                ),
-              ),
-              for (final a in p.accounts)
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 44,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  padding: const EdgeInsets.only(right: 8),
                   child: ChoiceChip(
-                    label: Text(a.name),
-                    selected: _accountFilter == a.id,
-                    onSelected: (_) => setState(() => _accountFilter = a.id),
+                    label: const Text('All'),
+                    selected: _accountFilter == null,
+                    onSelected: (_) => setState(() => _accountFilter = null),
                   ),
                 ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: list.isEmpty
-              ? const _Empty()
-              : ListView(
-                  padding: const EdgeInsets.only(bottom: 96),
-                  children: [
-                    for (final e in groups.entries) ...[
-                      _MonthHeader(e.key, e.value, s),
-                      for (final t in e.value) _row(context, s, t),
-                    ]
-                  ],
-                ),
-        ),
-      ]),
-    );
-  }
-
-  Widget _row(BuildContext context, AppState s, Txn t) {
-    final acc = s.p.accountById(t.accountId);
-    final cur = acc?.currency ?? 'AUD';
-    final cs = Theme.of(context).colorScheme;
-    return Dismissible(
-      key: ValueKey(t.id),
-      direction: DismissDirection.endToStart,
-      background: Container(
-        color: cs.errorContainer,
-        alignment: Alignment.centerRight,
-        padding: const EdgeInsets.only(right: 20),
-        child: Icon(Icons.delete, color: cs.onErrorContainer),
-      ),
-      onDismissed: (_) => s.deleteTxn(t.id),
-      child: ListTile(
-        onTap: () => _edit(context, t),
-        title: Text(t.description, maxLines: 1, overflow: TextOverflow.ellipsis),
-        subtitle: Text(
-            '${t.date.day}/${t.date.month} · ${t.category} · ${acc?.name ?? '?'}'
-            '${t.counterAmount != null && t.amount != 0 ? ' · ${formatMoney(t.counterAmount!, 'INR')} @ ₹${(t.counterAmount! / t.amount.abs()).toStringAsFixed(2)}' : ''}'),
-        trailing: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Text(formatMoney(t.amount, cur),
-                style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: t.amount >= 0 ? Colors.green.shade700 : null)),
-            if (cur == 'INR')
-              Text(formatMoney(s.toAud(t.amount, 'INR'), 'AUD'),
-                  style: Theme.of(context).textTheme.bodySmall),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _edit(BuildContext context, Txn? existing) async {
-    await showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (_) => TxnEditor(existing: existing),
-    );
-  }
-
-  Future<void> _import(BuildContext context) async {
-    final s = AppScope.of(context);
-    final messenger = ScaffoldMessenger.of(context);
-    if (s.p.accounts.isEmpty) return;
-    final res = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['csv', 'txt'],
-      withData: true,
-    );
-    if (res == null || res.files.isEmpty) return;
-    final f = res.files.first;
-    String text;
-    try {
-      if (f.bytes != null) {
-        text = utf8.decode(f.bytes!, allowMalformed: true);
-      } else if (f.path != null) {
-        text = await File(f.path!).readAsString();
-      } else {
-        return;
-      }
-    } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('Could not read file: $e')));
-      return;
-    }
-    if (!context.mounted) return;
-    final accountId = await showDialog<String>(
-      context: context,
-      builder: (ctx) => SimpleDialog(
-        title: const Text('Import into which account?'),
-        children: [
-          for (final a in s.p.accounts.where((a) => a.kind != AccountKind.loan))
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(ctx, a.id),
-              child: Text('${a.name} (${a.currency})'),
+                for (final a in p.accounts)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      label: Text(a.name),
+                      selected: _accountFilter == a.id,
+                      onSelected: (_) => setState(() => _accountFilter = a.id),
+                    ),
+                  ),
+              ],
             ),
+          ),
+          const SizedBox(height: 4),
+          if (list.isEmpty)
+            const _Empty()
+          else
+            for (final e in groups.entries) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 16, 4, 4),
+                child: Row(children: [
+                  Expanded(
+                    child: Text(dayLabel(e.value.first.date),
+                        style: t.textTheme.titleSmall
+                            ?.copyWith(fontWeight: FontWeight.w700)),
+                  ),
+                  Text(_dayNet(s, e.value),
+                      style: t.textTheme.bodySmall
+                          ?.copyWith(color: t.colorScheme.onSurfaceVariant)),
+                ]),
+              ),
+              Card(
+                margin: EdgeInsets.zero,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  child: Column(children: [
+                    for (final x in e.value)
+                      Dismissible(
+                        key: ValueKey(x.id),
+                        direction: DismissDirection.endToStart,
+                        background: Container(
+                          alignment: Alignment.centerRight,
+                          padding: const EdgeInsets.only(right: 16),
+                          child: Icon(Icons.delete_rounded,
+                              color: t.colorScheme.error),
+                        ),
+                        onDismissed: (_) => s.deleteTxn(x.id),
+                        child: TxnTile(x,
+                            onTap: () => openTxnEditor(context, existing: x)),
+                      ),
+                  ]),
+                ),
+              ),
+            ],
         ],
       ),
     );
-    if (accountId == null) return;
-    final txns = CsvImporter.toTxns(text, accountId);
-    if (txns.isEmpty) {
-      messenger.showSnackBar(const SnackBar(
-          content: Text(
-              'No transactions found. Make sure the file has date and amount columns.')));
-      return;
+  }
+
+  static String _dayNet(AppState s, List<Txn> txns) {
+    double net = 0;
+    for (final x in txns) {
+      final cur = s.p.accountById(x.accountId)?.currency ?? 'AUD';
+      net += s.toAud(x.amount, cur);
     }
-    final added = s.importTxns(txns);
-    messenger.showSnackBar(SnackBar(
-        content: Text(
-            'Imported $added transactions (${txns.length - added} duplicates skipped). Tap any row to fix its category.')));
+    return '${net >= 0 ? '+' : '−'}${formatMoney(net.abs(), 'AUD')}';
   }
 }
 
-class _MonthHeader extends StatelessWidget {
-  final String ym;
-  final List<Txn> txns;
-  final AppState s;
-  const _MonthHeader(this.ym, this.txns, this.s);
+class _MiniStat extends StatelessWidget {
+  final String label;
+  final String value;
+  final IconData icon;
+  final Color color;
+  const _MiniStat(
+      {required this.label,
+      required this.value,
+      required this.icon,
+      required this.color});
+
   @override
   Widget build(BuildContext context) {
-    final parts = ym.split('-');
-    const names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    final label = '${names[int.parse(parts[1]) - 1]} ${parts[0]}';
-    double inAud = 0, outAud = 0;
-    for (final t in txns) {
-      final cur = s.p.accountById(t.accountId)?.currency ?? 'AUD';
-      final v = s.toAud(t.amount, cur);
-      if (v >= 0) {
-        inAud += v;
-      } else {
-        outAud += -v;
-      }
-    }
-    return Container(
-      color: Theme.of(context).colorScheme.surfaceContainerHighest,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      child: Row(children: [
-        Expanded(
-            child: Text(label,
-                style: const TextStyle(fontWeight: FontWeight.w700))),
-        Text('in ${formatMoney(inAud, 'AUD')}  ·  out ${formatMoney(outAud, 'AUD')}',
-            style: Theme.of(context).textTheme.bodySmall),
-      ]),
+    final t = Theme.of(context);
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Row(children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(12)),
+            child: Icon(icon, color: color, size: 20),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(label,
+                  style: t.textTheme.bodySmall
+                      ?.copyWith(color: t.colorScheme.onSurfaceVariant)),
+              Text(value,
+                  style: t.textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w800)),
+            ]),
+          ),
+        ]),
+      ),
     );
   }
 }
@@ -254,20 +310,35 @@ class _MonthHeader extends StatelessWidget {
 class _Empty extends StatelessWidget {
   const _Empty();
   @override
-  Widget build(BuildContext context) => const Center(
-        child: Padding(
-          padding: EdgeInsets.all(32),
-          child: Text(
-            'No transactions yet.\n\nTap + to add one, or the upload icon to import a CSV statement from CommBank, ANZ, NAB, Westpac, ING, SBI or HDFC.',
-            textAlign: TextAlign.center,
-          ),
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 24),
+      child: Column(children: [
+        Icon(Icons.receipt_long_rounded,
+            size: 56, color: t.colorScheme.primary.withValues(alpha: 0.5)),
+        const SizedBox(height: 12),
+        Text('No transactions yet', style: t.textTheme.titleMedium),
+        const SizedBox(height: 6),
+        const Text(
+          'Tap Add, or import a CSV statement from CommBank, ANZ, NAB, Westpac, ING, SBI or HDFC with the upload icon.',
+          textAlign: TextAlign.center,
         ),
-      );
+        const SizedBox(height: 16),
+        OutlinedButton.icon(
+          icon: const Icon(Icons.upload_file_rounded),
+          label: const Text('Import statement'),
+          onPressed: () => importStatement(context),
+        ),
+      ]),
+    );
+  }
 }
 
 class TxnEditor extends StatefulWidget {
   final Txn? existing;
-  const TxnEditor({super.key, this.existing});
+  final String? initialCategory;
+  const TxnEditor({super.key, this.existing, this.initialCategory});
   @override
   State<TxnEditor> createState() => _TxnEditorState();
 }
@@ -295,9 +366,9 @@ class _TxnEditorState extends State<TxnEditor> {
     _counter = TextEditingController(
         text: e?.counterAmount == null ? '' : e!.counterAmount!.toStringAsFixed(0));
     _date = e?.date ?? DateTime.now();
-    _isExpense = e == null ? true : e.amount < 0;
-    _category = e?.category ?? 'Other';
-    _categoryTouched = e != null;
+    _category = e?.category ?? widget.initialCategory ?? 'Other';
+    _isExpense = e == null ? _category != 'Income' : e.amount < 0;
+    _categoryTouched = e != null || widget.initialCategory != null;
     _accountId = e?.accountId ?? '';
   }
 
@@ -313,6 +384,7 @@ class _TxnEditorState extends State<TxnEditor> {
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
+    final t = Theme.of(context);
     final accounts = s.p.accounts;
     if (_accountId.isEmpty || s.p.accountById(_accountId) == null) {
       _accountId = accounts.first.id;
@@ -321,77 +393,128 @@ class _TxnEditorState extends State<TxnEditor> {
     final isTransfer = _isExpense &&
         cur == 'AUD' &&
         (_category == 'Remittance to India' || _category == 'Loan repayment');
-    final inrAccounts =
-        accounts.where((a) => a.currency == 'INR' && a.kind != AccountKind.loan).toList();
+    final inrAccounts = accounts
+        .where((a) => a.currency == 'INR' && a.kind != AccountKind.loan)
+        .toList();
     final audVal = double.tryParse(_amount.text.replaceAll(',', ''));
     final inrVal = double.tryParse(_counter.text.replaceAll(',', ''));
+    final cats = kCategories
+        .where((c) => _isExpense ? c != 'Income' : true)
+        .toList();
+    final amountColor =
+        _isExpense ? t.colorScheme.onSurface : const Color(0xFF2E7D32);
+
     return Padding(
       padding: EdgeInsets.fromLTRB(
-          16, 0, 16, MediaQuery.of(context).viewInsets.bottom + 16),
+          20, 0, 20, MediaQuery.of(context).viewInsets.bottom + 20),
       child: SingleChildScrollView(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(widget.existing == null ? 'Add transaction' : 'Edit transaction',
-                style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 12),
             SegmentedButton<bool>(
               segments: const [
-                ButtonSegment(value: true, label: Text('Money out')),
-                ButtonSegment(value: false, label: Text('Money in')),
+                ButtonSegment(
+                    value: true,
+                    icon: Icon(Icons.north_east_rounded),
+                    label: Text('Expense')),
+                ButtonSegment(
+                    value: false,
+                    icon: Icon(Icons.south_west_rounded),
+                    label: Text('Income')),
               ],
               selected: {_isExpense},
-              onSelectionChanged: (v) => setState(() => _isExpense = v.first),
+              onSelectionChanged: (v) => setState(() {
+                _isExpense = v.first;
+                if (!_isExpense && !_categoryTouched) _category = 'Income';
+                if (_isExpense && _category == 'Income') _category = 'Other';
+              }),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 16),
+            // Big amount entry
             TextField(
               controller: _amount,
+              autofocus: widget.existing == null,
+              textAlign: TextAlign.center,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              onChanged: (_) => setState(() {}),
+              style: t.textTheme.displaySmall
+                  ?.copyWith(fontWeight: FontWeight.w800, color: amountColor),
               decoration: InputDecoration(
-                labelText: 'Amount',
+                hintText: '0',
                 prefixText: cur == 'INR' ? '₹ ' : 'A\$ ',
-                border: const OutlineInputBorder(),
+                prefixStyle: t.textTheme.headlineSmall
+                    ?.copyWith(color: t.colorScheme.onSurfaceVariant),
+                filled: false,
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
             TextField(
               controller: _desc,
               decoration: const InputDecoration(
-                  labelText: 'Description (e.g. Woolworths, Wise to SBI NRE)',
-                  border: OutlineInputBorder()),
+                  prefixIcon: Icon(Icons.edit_note_rounded),
+                  hintText: 'What was it? e.g. Woolworths, Wise to SBI NRE'),
               onChanged: (v) {
                 if (!_categoryTouched) {
-                  setState(() => _category = Categorizer.categorize(
-                      v, _isExpense ? -1 : 1));
+                  setState(() => _category =
+                      Categorizer.categorize(v, _isExpense ? -1 : 1));
                 }
               },
             ),
-            const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
-              value: _accountId,
-              decoration: const InputDecoration(
-                  labelText: 'Account', border: OutlineInputBorder()),
-              items: [
-                for (final a in accounts)
-                  DropdownMenuItem(
-                      value: a.id, child: Text('${a.name} (${a.currency})')),
-              ],
-              onChanged: (v) => setState(() => _accountId = v ?? _accountId),
-            ),
-            const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
-              value: kCategories.contains(_category) ? _category : 'Other',
-              decoration: const InputDecoration(
-                  labelText: 'Category', border: OutlineInputBorder()),
-              items: [
-                for (final c in kCategories)
-                  DropdownMenuItem(value: c, child: Text(c)),
-              ],
-              onChanged: (v) => setState(() {
-                _category = v ?? 'Other';
-                _categoryTouched = true;
-              }),
-            ),
+            const SizedBox(height: 16),
+            Text('Category',
+                style: t.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final c in cats)
+                ChoiceChip(
+                  avatar: Icon(catStyle(c).icon,
+                      size: 18,
+                      color: _category == c ? null : catStyle(c).color),
+                  label: Text(c),
+                  selected: _category == c,
+                  showCheckmark: false,
+                  onSelected: (_) => setState(() {
+                    _category = c;
+                    _categoryTouched = true;
+                  }),
+                ),
+            ]),
+            const SizedBox(height: 16),
+            Row(children: [
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  value: _accountId,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                      labelText: 'Account', isDense: true),
+                  items: [
+                    for (final a in accounts)
+                      DropdownMenuItem(
+                          value: a.id,
+                          child: Text('${a.name} (${a.currency})',
+                              overflow: TextOverflow.ellipsis)),
+                  ],
+                  onChanged: (v) => setState(() => _accountId = v ?? _accountId),
+                ),
+              ),
+              const SizedBox(width: 12),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.event_rounded),
+                label: Text(dayLabel(_date)),
+                onPressed: () async {
+                  final d = await showDatePicker(
+                    context: context,
+                    initialDate: _date,
+                    firstDate: DateTime(2015),
+                    lastDate: DateTime(2100),
+                  );
+                  if (d != null) setState(() => _date = d);
+                },
+              ),
+            ]),
             if (isTransfer) ...[
               const SizedBox(height: 12),
               TextField(
@@ -404,7 +527,6 @@ class _TxnEditorState extends State<TxnEditor> {
                   helperText: audVal != null && inrVal != null && audVal > 0
                       ? 'Your rate ₹${(inrVal / audVal).toStringAsFixed(2)} vs live ₹${s.audInr.toStringAsFixed(2)} · cost ${formatMoney(audVal * s.audInr - inrVal, 'INR')}'
                       : 'Optional: tracks what transfers really cost you',
-                  border: const OutlineInputBorder(),
                 ),
               ),
               if (widget.existing == null && inrAccounts.isNotEmpty) ...[
@@ -412,8 +534,7 @@ class _TxnEditorState extends State<TxnEditor> {
                 DropdownButtonFormField<String>(
                   value: _creditAccountId,
                   decoration: const InputDecoration(
-                      labelText: 'Also record the ₹ arriving in',
-                      border: OutlineInputBorder()),
+                      labelText: 'Also record the ₹ arriving in'),
                   items: [
                     const DropdownMenuItem<String>(
                         value: '', child: Text('Don\'t record')),
@@ -425,34 +546,25 @@ class _TxnEditorState extends State<TxnEditor> {
               ],
             ],
             const SizedBox(height: 12),
-            OutlinedButton.icon(
-              icon: const Icon(Icons.event),
-              label: Text('${_date.day}/${_date.month}/${_date.year}'),
-              onPressed: () async {
-                final d = await showDatePicker(
-                  context: context,
-                  initialDate: _date,
-                  firstDate: DateTime(2015),
-                  lastDate: DateTime(2100),
-                );
-                if (d != null) setState(() => _date = d);
-              },
-            ),
-            const SizedBox(height: 12),
             TextField(
               controller: _note,
               decoration: const InputDecoration(
-                  labelText: 'Note (optional)', border: OutlineInputBorder()),
+                  prefixIcon: Icon(Icons.sticky_note_2_outlined),
+                  hintText: 'Note (optional)'),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 20),
             FilledButton(
               onPressed: () {
                 final v = double.tryParse(_amount.text.replaceAll(',', ''));
-                if (v == null || v == 0) return;
+                if (v == null || v == 0) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Enter an amount first.')));
+                  return;
+                }
                 final counter = isTransfer
                     ? double.tryParse(_counter.text.replaceAll(',', ''))
                     : null;
-                final t = Txn(
+                final txn = Txn(
                   id: widget.existing?.id,
                   date: _date,
                   description:
@@ -467,23 +579,34 @@ class _TxnEditorState extends State<TxnEditor> {
                       : (widget.existing?.midRate ?? s.audInr),
                 );
                 if (widget.existing == null) {
-                  s.addTxn(t);
+                  s.addTxn(txn);
                   if (counter != null && _creditAccountId.isNotEmpty) {
                     s.addTxn(Txn(
                       date: _date,
-                      description: 'Received: ${t.description}',
+                      description: 'Received: ${txn.description}',
                       amount: counter,
                       accountId: _creditAccountId,
                       category: 'Remittance to India',
                     ));
                   }
                 } else {
-                  s.updateTxn(t);
+                  s.updateTxn(txn);
                 }
                 Navigator.pop(context);
               },
-              child: const Text('Save'),
+              child: Text(widget.existing == null ? 'Save' : 'Update'),
             ),
+            if (widget.existing != null) ...[
+              const SizedBox(height: 8),
+              TextButton.icon(
+                icon: Icon(Icons.delete_outline_rounded, color: t.colorScheme.error),
+                label: Text('Delete', style: TextStyle(color: t.colorScheme.error)),
+                onPressed: () {
+                  s.deleteTxn(widget.existing!.id);
+                  Navigator.pop(context);
+                },
+              ),
+            ],
           ],
         ),
       ),

@@ -8,6 +8,7 @@ import 'screens/settings.dart';
 import 'screens/tax.dart';
 import 'screens/transactions.dart';
 import 'state.dart';
+import 'theme.dart';
 import 'widgets/update_banner.dart';
 
 void main() {
@@ -22,19 +23,11 @@ class PaisaPilotApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const seed = Color(0xFF0F7B6C);
     return MaterialApp(
       title: 'PaisaPilot',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: seed),
-        useMaterial3: true,
-      ),
-      darkTheme: ThemeData(
-        colorScheme:
-            ColorScheme.fromSeed(seedColor: seed, brightness: Brightness.dark),
-        useMaterial3: true,
-      ),
+      theme: buildTheme(Brightness.light),
+      darkTheme: buildTheme(Brightness.dark),
       home: const Shell(),
     );
   }

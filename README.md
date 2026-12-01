@@ -18,7 +18,7 @@ Updates are built in. (Installed from Google Play, updates come from the Play St
 
 Settings, profile switching and backups live under the avatar in the top-right corner. The first launch asks a few questions (goals, visa and Medicare, salary or start date, loan and home details) and builds your profile from the answers. You can also load the two example profiles instead.
 
-Exchange rates come live from Frankfurter (ECB reference rates), with open.er-api.com as a fallback, or from a manual rate you set.
+Exchange rates are live: the app reads the current AUD→INR market rate from Coinbase's free rates API and refreshes it every 10 minutes while open (and when you tap the rate chip). If that's unreachable it falls back to the daily ECB rate (Frankfurter) or open.er-api.com. You can also set a manual rate.
 
 ### Tax rules built in (check yearly)
 
