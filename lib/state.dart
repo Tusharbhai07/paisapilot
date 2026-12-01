@@ -601,7 +601,28 @@ class AppState extends ChangeNotifier {
       b
         ..writeln('LOAN GOAL: ${l.lender}, outstanding ${formatMoney(l.balanceInr, 'INR')}, rate ${(l.annualRate * 100).toStringAsFixed(2)}%')
         ..writeln(' Target ${l.targetMonths} months needs EMI ${formatMoney(tgtEmi, 'INR')} = ${formatMoney(tgtEmi / audInr, 'AUD')}/month')
-        ..writeln(' Planned ${formatMoney(l.plannedMonthlyAud, 'AUD')}/month -> ${plan.neverPaysOff ? 'never pays off' : 'paid off in ${formatMonths(plan.months)}, total interest ${formatMoney(plan.totalInterest, 'INR')}'}');
+        ..writeln(' Planned ${formatMoney(l.plannedMonthlyAud, 'AUD')}/month -> ${plan.neverPaysOff ? 'never pays off' : 'paid off in ${formatMonths(plan.months)}, total interest ${formatMoney(plan.totalInterest, 'INR')}'}')
+        ..writeln(' Interest charged now: ${formatMoney(l.balanceInr * l.annualRate / 12, 'INR')}/month')
+        ..writeln(' APP-CALCULATED payoff by monthly payment (AUD -> time, total interest):');
+      for (final a in const [1500.0, 2000.0, 2500.0, 3000.0, 4000.0, 5000.0]) {
+        final r = simulatePayoff(
+            balance: l.balanceInr,
+            annualRate: l.annualRate,
+            monthlyPayment: a * audInr);
+        b.writeln(r.neverPaysOff
+            ? '  - A\$${a.round()}: never (below monthly interest)'
+            : '  - A\$${a.round()}: ${formatMonths(r.months)}, interest ${formatMoney(r.totalInterest, 'INR', compact: true)}');
+      }
+      b.writeln(' APP-CALCULATED EMI by term:');
+      for (final m in const [24, 36, 48, 60, 84]) {
+        final e = emi(l.balanceInr, l.annualRate, m);
+        b.writeln('  - ${formatMonths(m)}: ${formatMoney(e, 'INR')} = ${formatMoney(e / audInr, 'AUD')}/month');
+      }
+    } else {
+      final loanAccs = p.accounts.where((a) => a.kind == AccountKind.loan);
+      for (final a in loanAccs) {
+        b.writeln('Loan account ${a.name}: balance ${formatMoney(accountBalance(a), a.currency)}. Loan planning is OFF for this profile: tell the user to turn it on in Plan → Loan and enter the interest rate for exact payoff figures.');
+      }
     }
     if (p.home.enabled) {
       final h = homePlan;
@@ -609,8 +630,15 @@ class AppState extends ChangeNotifier {
         ..writeln('HOME GOAL: ${p.home.label}, price ${formatMoney(h.price, 'INR')}, down ${(p.home.downPct * 100).round()}%, purchase costs ${(p.home.costsPct * 100).toStringAsFixed(1)}%')
         ..writeln(' Cash needed ${formatMoney(h.cashNeeded, 'INR')} in ${p.home.monthsToBuy} months, already saved ${formatMoney(p.home.savedInr, 'INR')}')
         ..writeln(' Monthly saving needed ${formatMoney(h.monthlySaving, 'INR')} = ${formatMoney(h.monthlySaving / audInr, 'AUD')}')
-        ..writeln(' Then home loan ${formatMoney(h.loanAmount, 'INR')} at ${(p.home.loanRate * 100).toStringAsFixed(2)}% for ${p.home.loanYears}y, EMI ${formatMoney(h.loanEmi, 'INR')}');
+        ..writeln(' Then home loan ${formatMoney(h.loanAmount, 'INR')} at ${(p.home.loanRate * 100).toStringAsFixed(2)}% for ${p.home.loanYears}y, EMI ${formatMoney(h.loanEmi, 'INR')}')
+        ..writeln(' APP-CALCULATED monthly saving needed by timeline:');
+      for (final m in const [12, 24, 36, 48, 60]) {
+        final need = monthlySavingNeeded(
+            h.cashNeeded, m, p.home.savingsReturn, p.home.savedInr);
+        b.writeln('  - ${formatMonths(m)}: ${formatMoney(need, 'INR')} = ${formatMoney(need / audInr, 'AUD')}/month');
+      }
     }
+    b.writeln('Monthly surplus after living costs (salary flowing): ${formatMoney(monthlySurplusAud, 'AUD')}; right now: ${formatMoney(currentSurplusAud, 'AUD')}');
     return b.toString();
   }
 }

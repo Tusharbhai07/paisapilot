@@ -453,9 +453,27 @@ class Profile {
 
 class ChatMsg {
   final String role; // user / assistant
-  final String text;
-  const ChatMsg(this.role, this.text);
-  Map<String, dynamic> toJson() => {'role': role, 'text': text};
-  factory ChatMsg.fromJson(Map<String, dynamic> j) =>
-      ChatMsg('${j['role']}', '${j['text']}');
+  final String text; // what the user sees
+  final String? attachment; // label shown on the bubble, e.g. file name
+  final String? context; // extra text sent to the AI (statement summary)
+  const ChatMsg(this.role, this.text, {this.attachment, this.context});
+
+  /// What the AI receives for this message.
+  String get forModel =>
+      context == null || context!.isEmpty ? text : '$text\n\n$context';
+
+  ChatMsg withoutContext() => ChatMsg(role, text, attachment: attachment);
+
+  Map<String, dynamic> toJson() => {
+        'role': role,
+        'text': text,
+        if (attachment != null) 'attachment': attachment,
+        if (context != null) 'context': context,
+      };
+  factory ChatMsg.fromJson(Map<String, dynamic> j) => ChatMsg(
+        '${j['role']}',
+        '${j['text']}',
+        attachment: j['attachment'] as String?,
+        context: j['context'] as String?,
+      );
 }

@@ -24,21 +24,24 @@ class LocalLlmService {
     required String apiKey,
     required String system,
     required List<ChatMsg> history,
-    int maxTokens = 1500,
+    int maxTokens = 3000,
   }) async {
     if (baseUrl.trim().isEmpty || model.trim().isEmpty) {
       throw ClaudeException(
           'Add your server address and model name in Settings → AI advisor.');
     }
-    final body = {
+    final body = <String, dynamic>{
       'model': model.trim(),
       'max_tokens': maxTokens,
       'stream': false,
       'messages': [
         {'role': 'system', 'content': system},
-        ...history.map((m) => {'role': m.role, 'content': m.text}),
+        ...history.map((m) => {'role': m.role, 'content': m.forModel}),
       ],
     };
+    // GPT-OSS models "think" before answering; keep that short so the answer
+    // fits and the free daily allowance lasts longer.
+    if (model.contains('gpt-oss')) body['reasoning_effort'] = 'low';
     http.Response r;
     try {
       r = await http
@@ -64,6 +67,10 @@ class LocalLlmService {
     if (r.statusCode == 429) {
       throw ClaudeException(
           'Free limit reached for now. Wait a minute and ask again (daily limits reset every 24 hours).');
+    }
+    if (r.statusCode == 413) {
+      throw ClaudeException(
+          'That message was too long for the free plan. Clear the chat (bin icon) and ask again.');
     }
     if (r.statusCode == 401) {
       throw ClaudeException('The API key was rejected. Check it in Settings → AI advisor.');

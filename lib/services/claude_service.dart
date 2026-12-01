@@ -28,7 +28,7 @@ class ClaudeService {
       'max_tokens': 1500,
       'system': system,
       'messages': history
-          .map((m) => {'role': m.role, 'content': m.text})
+          .map((m) => {'role': m.role, 'content': m.forModel})
           .toList(),
     };
     http.Response r;

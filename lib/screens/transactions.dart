@@ -27,17 +27,34 @@ Future<void> openTxnEditor(BuildContext context,
   );
 }
 
+/// Result of picking and importing a statement.
+typedef StatementImport = ({
+  String fileName,
+  String accountId,
+  List<Txn> txns,
+  int added,
+});
+
 /// Pick a bank statement CSV and import it into an account.
 Future<void> importStatement(BuildContext context) async {
+  final r = await pickAndImportStatement(context);
+  if (r == null || !context.mounted) return;
+  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(
+          'Imported ${r.added} transactions (${r.txns.length - r.added} duplicates skipped). Tap any row to fix its category.')));
+}
+
+/// Shared by the Money tab and the AI advisor. Returns null if cancelled.
+Future<StatementImport?> pickAndImportStatement(BuildContext context) async {
   final s = AppScope.of(context);
   final messenger = ScaffoldMessenger.of(context);
-  if (s.p.accounts.isEmpty) return;
+  if (s.p.accounts.isEmpty) return null;
   final res = await FilePicker.platform.pickFiles(
     type: FileType.custom,
     allowedExtensions: ['csv', 'txt'],
     withData: true,
   );
-  if (res == null || res.files.isEmpty) return;
+  if (res == null || res.files.isEmpty) return null;
   final f = res.files.first;
   String text;
   try {
@@ -46,13 +63,13 @@ Future<void> importStatement(BuildContext context) async {
     } else if (f.path != null) {
       text = await File(f.path!).readAsString();
     } else {
-      return;
+      return null;
     }
   } catch (e) {
     messenger.showSnackBar(SnackBar(content: Text('Could not read file: $e')));
-    return;
+    return null;
   }
-  if (!context.mounted) return;
+  if (!context.mounted) return null;
   final accountId = await showModalBottomSheet<String>(
     context: context,
     showDragHandle: true,
@@ -74,18 +91,16 @@ Future<void> importStatement(BuildContext context) async {
       ]),
     ),
   );
-  if (accountId == null) return;
+  if (accountId == null) return null;
   final txns = CsvImporter.toTxns(text, accountId);
   if (txns.isEmpty) {
     messenger.showSnackBar(const SnackBar(
         content: Text(
-            'No transactions found. Make sure the file has date and amount columns.')));
-    return;
+            'No transactions found. Make sure the file has date and amount columns. For SBI, download the statement as Excel, open it in Google Sheets and save as CSV.')));
+    return null;
   }
   final added = s.importTxns(txns);
-  messenger.showSnackBar(SnackBar(
-      content: Text(
-          'Imported $added transactions (${txns.length - added} duplicates skipped). Tap any row to fix its category.')));
+  return (fileName: f.name, accountId: accountId, txns: txns, added: added);
 }
 
 class TransactionsScreen extends StatefulWidget {

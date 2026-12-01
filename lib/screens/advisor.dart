@@ -4,7 +4,10 @@ import '../main.dart' show ProfileMenu;
 import '../models.dart';
 import '../services/claude_service.dart';
 import '../services/local_llm_service.dart';
+import '../services/statement_summary.dart';
 import '../state.dart';
+import '../widgets/markdown_text.dart';
+import 'transactions.dart' show pickAndImportStatement;
 
 const _systemPrompt = '''
 You are PaisaPilot, a cross-border personal finance planner for Indians living and working in Australia.
@@ -16,12 +19,22 @@ the India-Australia DTAA (15% cap on interest with a TRC and Form 10F), NRI home
 The snapshot's tax figures are the app's estimates; treat them as estimates.
 
 How to answer:
-- Use the user's real numbers from the FINANCIAL SNAPSHOT below. Show the arithmetic briefly, in both AUD and INR.
+- Use the user's real numbers from the FINANCIAL SNAPSHOT below, in both AUD and INR.
+- The snapshot includes APP-CALCULATED figures (EMIs, payoff times, savings needed, tax estimates). Quote those; do not
+  recalculate them or assume different interest rates. If a figure you need is missing, say which PaisaPilot screen to
+  fill in (e.g. "Plan → Loan: enter the interest rate") instead of guessing.
+- If the user attached a bank statement, analyse it: where the money goes, unusual or large items, recurring payments,
+  and what it means for their goals. Give 3-5 specific actions.
 - Be direct and concise. Give a recommendation and the main trade-off, then concrete next steps.
 - If a goal is not achievable, say so plainly and give the closest realistic plan.
 - Never invent current interest rates, exchange rates or tax thresholds beyond the snapshot. If something must be checked, say what and where.
 - For decisions with legal or tax consequences (property ownership structure, DTAA claims, residency status) recommend confirming with an Australian registered tax agent or an Indian CA.
 - You are a planning assistant, not a licensed financial adviser.
+
+Format (rendered on a phone screen):
+- Start with a one or two sentence answer. Then short sections with "## " headings.
+- Use bullet points and **bold** for key numbers. At most one small table (max 4 columns).
+- No emojis, no long preambles. Keep it under about 300 words unless asked for detail.
 ''';
 
 class AdvisorScreen extends StatefulWidget {
@@ -34,6 +47,9 @@ class _AdvisorScreenState extends State<AdvisorScreen> {
   final _input = TextEditingController();
   final _scroll = ScrollController();
   bool _busy = false;
+  // Statement waiting to be sent with the next message.
+  String? _attachLabel;
+  String? _attachContext;
 
   static const _suggestions = [
     'Can I clear my loan in 2 years? If not, what is realistic?',
@@ -43,6 +59,7 @@ class _AdvisorScreenState extends State<AdvisorScreen> {
     'How much do I need saved before I can buy the home for my parents?',
     'What do I need to file in Australia and India this year, and by when?',
     'Will I get a tax refund in Australia, and what should I do with it?',
+    'Analyse my spending this month and tell me where to cut back.',
   ];
 
   @override
@@ -52,20 +69,49 @@ class _AdvisorScreenState extends State<AdvisorScreen> {
     super.dispose();
   }
 
+  Future<void> _attach(AppState s) async {
+    final r = await pickAndImportStatement(context);
+    if (r == null || !mounted) return;
+    final acc = s.p.accountById(r.accountId);
+    setState(() {
+      _attachLabel = '${r.fileName} · ${r.txns.length} transactions';
+      _attachContext = summariseStatement(
+          r.txns, acc?.name ?? 'account', acc?.currency ?? 'AUD');
+    });
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(
+            'Statement attached and imported into ${acc?.name ?? 'the account'} (${r.added} new). Ask a question or just tap send.')));
+  }
+
   Future<void> _send(AppState s, String text) async {
-    final q = text.trim();
-    if (q.isEmpty || _busy) return;
+    var q = text.trim();
+    if (_busy) return;
+    if (q.isEmpty && _attachContext == null) return;
+    if (q.isEmpty) {
+      q = 'Analyse this statement: where is my money going, anything unusual, and what should I change for my goals?';
+    }
     final history = s.chats.putIfAbsent(s.activeId, () => []);
-    history.add(ChatMsg('user', q));
+    history.add(ChatMsg('user', q,
+        attachment: _attachLabel, context: _attachContext));
     _input.clear();
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _attachLabel = null;
+      _attachContext = null;
+    });
     s.save();
     _jump();
     try {
-      // Keep the last 20 turns to bound cost.
-      final recent =
-          history.length > 20 ? history.sublist(history.length - 20) : history;
-      final trimmed = List<ChatMsg>.from(recent);
+      // Free plans have small per-minute token limits, so send fewer turns.
+      final maxTurns = s.aiProvider == 'local' ? 8 : 20;
+      final recent = history.length > maxTurns
+          ? history.sublist(history.length - maxTurns)
+          : history;
+      final trimmed = <ChatMsg>[];
+      for (int i = 0; i < recent.length; i++) {
+        // Only the latest two messages carry attached statement summaries.
+        trimmed.add(i >= recent.length - 2 ? recent[i] : recent[i].withoutContext());
+      }
       while (trimmed.isNotEmpty && trimmed.first.role != 'user') {
         trimmed.removeAt(0);
       }
@@ -174,26 +220,70 @@ class _AdvisorScreenState extends State<AdvisorScreen> {
                           mine ? Alignment.centerRight : Alignment.centerLeft,
                       child: Container(
                         constraints: BoxConstraints(
-                            maxWidth: MediaQuery.of(context).size.width * 0.85),
-                        margin: const EdgeInsets.symmetric(vertical: 4),
-                        padding: const EdgeInsets.all(12),
+                            maxWidth: MediaQuery.of(context).size.width *
+                                (mine ? 0.8 : 0.94)),
+                        margin: const EdgeInsets.symmetric(vertical: 6),
+                        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
                         decoration: BoxDecoration(
                           color: mine
                               ? cs.primaryContainer
-                              : cs.surfaceContainerHighest,
-                          borderRadius: BorderRadius.circular(14),
+                              : Theme.of(context).cardTheme.color,
+                          borderRadius: BorderRadius.only(
+                            topLeft: const Radius.circular(20),
+                            topRight: const Radius.circular(20),
+                            bottomLeft: Radius.circular(mine ? 20 : 6),
+                            bottomRight: Radius.circular(mine ? 6 : 20),
+                          ),
                         ),
-                        child: SelectableText(m.text),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (m.attachment != null)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 6),
+                                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                                  const Icon(Icons.attach_file_rounded, size: 16),
+                                  const SizedBox(width: 4),
+                                  Flexible(
+                                      child: Text(m.attachment!,
+                                          style: const TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w600))),
+                                ]),
+                              ),
+                            mine ? SelectableText(m.text) : MarkdownText(m.text),
+                          ],
+                        ),
                       ),
                     );
                   },
                 ),
         ),
+        if (_attachLabel != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: InputChip(
+                avatar: const Icon(Icons.description_rounded, size: 18),
+                label: Text(_attachLabel!),
+                onDeleted: () => setState(() {
+                  _attachLabel = null;
+                  _attachContext = null;
+                }),
+              ),
+            ),
+          ),
         SafeArea(
           top: false,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+            padding: const EdgeInsets.fromLTRB(8, 4, 12, 8),
             child: Row(children: [
+              IconButton(
+                tooltip: 'Attach bank statement (CSV)',
+                icon: const Icon(Icons.attach_file_rounded),
+                onPressed: _busy ? null : () => _attach(s),
+              ),
               Expanded(
                 child: TextField(
                   controller: _input,
@@ -201,10 +291,13 @@ class _AdvisorScreenState extends State<AdvisorScreen> {
                   maxLines: 4,
                   textInputAction: TextInputAction.send,
                   onSubmitted: (v) => _send(s, v),
-                  decoration: const InputDecoration(
-                    hintText: 'Ask about your loan, home goal, spending…',
-                    border: OutlineInputBorder(),
+                  decoration: InputDecoration(
+                    hintText: _attachLabel != null
+                        ? 'Ask about this statement, or just send'
+                        : 'Ask about your loan, home, spending…',
                     isDense: true,
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(24)),
                   ),
                 ),
               ),

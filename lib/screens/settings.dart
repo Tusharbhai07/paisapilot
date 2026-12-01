@@ -261,6 +261,29 @@ class SettingsScreen extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             OutlinedButton.icon(
+              icon: const Icon(Icons.content_paste_rounded),
+              label: const Text('Restore from copied backup'),
+              onPressed: () async {
+                final messenger = ScaffoldMessenger.of(context);
+                final data = await Clipboard.getData(Clipboard.kTextPlain);
+                final text = data?.text?.trim() ?? '';
+                if (text.isEmpty) {
+                  messenger.showSnackBar(const SnackBar(
+                      content: Text('Copy your backup text first (e.g. from WhatsApp), then tap this.')));
+                  return;
+                }
+                try {
+                  s.importJson(text);
+                  messenger.showSnackBar(
+                      const SnackBar(content: Text('Backup restored.')));
+                } catch (e) {
+                  messenger.showSnackBar(const SnackBar(
+                      content: Text('That text is not a PaisaPilot backup. Copy the whole message and try again.')));
+                }
+              },
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
               icon: const Icon(Icons.restore),
               label: const Text('Restore from backup file'),
               onPressed: () => _restore(context, s),
@@ -676,7 +699,7 @@ class _AdvisorSettingsState extends State<_AdvisorSettings> {
                           apiKey: s.localApiKey,
                           system: 'You are a connection test.',
                           history: hello,
-                          maxTokens: 20)
+                          maxTokens: 400)
                       : await ClaudeService.chat(
                           apiKey: s.apiKey,
                           model: s.model,
