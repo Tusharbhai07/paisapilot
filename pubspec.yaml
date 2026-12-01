@@ -23,7 +23,7 @@ dev_dependencies:
 # Generate app icons with:  dart run flutter_launcher_icons
 flutter_launcher_icons:
   android: true
-  ios: true
+  ios: false
   image_path: "assets/icon/icon.png"
   adaptive_icon_background: "#0F7B6C"
   adaptive_icon_foreground: "assets/icon/icon_foreground.png"
