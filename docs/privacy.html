@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PaisaPilot privacy policy</title>
+<style>
+  body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; max-width: 720px; margin: 0 auto; padding: 32px 20px 64px; line-height: 1.6; color: #1d2b29; }
+  h1 { color: #0F7B6C; margin-bottom: 4px; }
+  h2 { margin-top: 32px; font-size: 1.15rem; }
+  .muted { color: #5b6b68; }
+  table { border-collapse: collapse; width: 100%; margin: 12px 0; }
+  th, td { text-align: left; border-bottom: 1px solid #dde7e5; padding: 8px 6px; vertical-align: top; }
+</style>
+</head>
+<body>
+<h1>PaisaPilot privacy policy</h1>
+<p class="muted">Effective 26 November 2026</p>
+
+<p>PaisaPilot is a personal budgeting, loan-planning and tax-estimate app. It is built and published by an individual developer, not a company, bank or financial adviser. This policy explains what happens to your information when you use it.</p>
+
+<h2>The short version</h2>
+<p>Everything you enter stays on your phone. There are no accounts, ads, analytics or tracking. The app only sends your financial information off your phone when you use the optional AI advisor. It then goes to the AI service you choose in Settings: Groq (the default, using your own free key), an AI server you run yourself, or Anthropic.</p>
+
+<h2>Information stored on your phone</h2>
+<p>The app stores the following in its private storage on your device:</p>
+<ul>
+  <li>your profiles, salary details and spending estimates</li>
+  <li>accounts, transactions and imported bank statements (CSV files are read on the device)</li>
+  <li>loan, home and tax inputs, budgets and checklists</li>
+  <li>AI advisor chat history</li>
+  <li>your Anthropic API key, if you add one</li>
+</ul>
+<p>This data is not uploaded to the developer or to any server operated by the developer. The developer cannot see it.</p>
+
+<h2>When the app connects to the internet</h2>
+<table>
+  <tr><th>Service</th><th>Why</th><th>What is sent</th></tr>
+  <tr><td>Frankfurter (api.frankfurter.app) and ExchangeRate-API (open.er-api.com)</td><td>Live AUD to INR exchange rate</td><td>A request for the rate only. No personal or financial information.</td></tr>
+  <tr><td>GitHub (raw.githubusercontent.com, api.github.com)</td><td>Download updated tax rules and, for versions installed outside Google Play, check for app updates</td><td>A request for the files only. No personal or financial information.</td></tr>
+  <tr><td>Groq (api.groq.com)</td><td>The optional AI advisor, default service</td><td>Only when you send a message: your message, recent chat history and the profile summary described below, sent with your own Groq API key and handled under Groq's terms and privacy policy.</td></tr>
+  <tr><td>Your own AI server (the address you enter in Settings)</td><td>The optional AI advisor, if you choose "My server"</td><td>Only when you send a message: your message, recent chat history and the profile summary described below. It goes to the server you configured and to nobody else.</td></tr>
+  <tr><td>Anthropic (api.anthropic.com)</td><td>The optional AI advisor</td><td>Only when you send a message. The request includes your message, recent chat history and a summary of the active profile: salary, spending by category, account balances, goals, tax estimates and remittance totals. It is sent with your own API key and handled under Anthropic's terms and privacy policy.</td></tr>
+</table>
+<p>Like any internet request, these services can see your device's IP address. All connections use HTTPS encryption.</p>
+
+<h2>What the app does not do</h2>
+<p>The app does not:</p>
+<ul>
+  <li>create accounts</li>
+  <li>connect to your bank accounts</li>
+  <li>move money</li>
+  <li>show ads</li>
+  <li>use analytics or crash-reporting services</li>
+  <li>access your location, contacts, camera or microphone</li>
+  <li>sell or share data with anyone</li>
+</ul>
+
+<h2>Your control and deleting data</h2>
+<p>You can edit or delete any transaction, profile or chat inside the app. Uninstalling the app deletes all of its data from your phone. Backups you choose to copy from Settings are under your control, and they never include your API key. For data already sent through the advisor, see the privacy policy of the service you chose (Groq or Anthropic).</p>
+
+<h2>Not financial advice</h2>
+<p>PaisaPilot gives estimates for planning. It is not financial, tax or legal advice. Confirm important decisions with your lender, a registered tax agent in Australia or a Chartered Accountant in India.</p>
+
+<h2>Children</h2>
+<p>The app is intended for adults and is not directed at anyone under 18.</p>
+
+<h2>Changes and contact</h2>
+<p>If this policy changes, the updated version will be published at this address with a new effective date.</p>
+<p>Questions: <a href="mailto:YOUR_EMAIL@example.com">YOUR_EMAIL@example.com</a></p>
+</body>
+</html>

@@ -1,0 +1,600 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/widgets.dart';
+import 'package:path_provider/path_provider.dart';
+
+import 'finance.dart';
+import 'models.dart';
+import 'rules.dart';
+import 'services/claude_service.dart';
+import 'config.dart';
+import 'services/fx_service.dart';
+import 'services/update_service.dart';
+
+class AppState extends ChangeNotifier {
+  List<Profile> profiles = [];
+  String activeId = '';
+  double audInr = 64.0; // fallback until a live quote arrives
+  DateTime? fxUpdated;
+  String fxSource = 'default';
+  bool fxManual = false;
+  String apiKey = '';
+  String model = ClaudeService.defaultModel;
+  // Advisor provider: 'local' = any OpenAI-compatible endpoint (Groq free
+  // tier by default, or your own server), 'claude' = paid Claude API.
+  String aiProvider = 'local';
+  String localBaseUrl = kGroqUrl;
+  String localModel = kGroqModel;
+  String localApiKey = '';
+
+  bool get usingGroq => localBaseUrl.contains('groq.com');
+
+  bool get advisorReady => aiProvider == 'local'
+      ? localBaseUrl.trim().isNotEmpty &&
+          localModel.trim().isNotEmpty &&
+          (!usingGroq || localApiKey.trim().isNotEmpty)
+      : apiKey.trim().isNotEmpty;
+  Map<String, List<ChatMsg>> chats = {};
+  bool loaded = false;
+  bool onboarded = false;
+
+  // Updates
+  String? rulesJson; // last good rules downloaded from GitHub
+  DateTime? rulesFetchedAt;
+  ReleaseInfo? update; // newer app version, if found this session
+  String dismissedUpdate = '';
+  DateTime? lastUpdateCheck;
+
+  String get rulesSource =>
+      identical(activeRules, TaxRules.defaults) ? 'built into the app' : 'GitHub';
+
+  Profile get p => profiles.firstWhere((x) => x.id == activeId,
+      orElse: () => profiles.first);
+
+  // ---------------------------------------------------------------- storage
+  Future<File> _file() async {
+    final dir = await getApplicationDocumentsDirectory();
+    return File('${dir.path}/paisapilot.json');
+  }
+
+  Future<void> load() async {
+    try {
+      final f = await _file();
+      if (await f.exists()) {
+        importJson(await f.readAsString(), save: false);
+      }
+    } catch (_) {}
+    if (profiles.isEmpty) onboarded = false;
+    if (rulesJson != null) _applyRules(rulesJson!);
+    loaded = true;
+    notifyListeners();
+    refreshFx();
+    refreshRules();
+    checkForUpdate();
+  }
+
+  Map<String, dynamic> toJson() => {
+        'version': 2,
+        'onboarded': onboarded,
+        'profiles': profiles.map((e) => e.toJson()).toList(),
+        'activeId': activeId,
+        'audInr': audInr,
+        'fxUpdated': fxUpdated?.toIso8601String(),
+        'fxSource': fxSource,
+        'fxManual': fxManual,
+        'apiKey': apiKey,
+        'model': model,
+        'aiProvider': aiProvider,
+        'localBaseUrl': localBaseUrl,
+        'localModel': localModel,
+        'localApiKey': localApiKey,
+        'rulesJson': rulesJson,
+        'rulesFetchedAt': rulesFetchedAt?.toIso8601String(),
+        'dismissedUpdate': dismissedUpdate,
+        'lastUpdateCheck': lastUpdateCheck?.toIso8601String(),
+        'chats': chats.map(
+            (k, v) => MapEntry(k, v.map((m) => m.toJson()).toList())),
+      };
+
+  void importJson(String raw, {bool save = true}) {
+    final j = jsonDecode(raw) as Map<String, dynamic>;
+    profiles = ((j['profiles'] ?? []) as List)
+        .map((e) => Profile.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+    activeId = '${j['activeId'] ?? ''}';
+    onboarded = j['onboarded'] != false && profiles.isNotEmpty;
+    if (profiles.isNotEmpty && !profiles.any((x) => x.id == activeId)) {
+      activeId = profiles.first.id;
+    }
+    final fx = j['audInr'];
+    if (fx is num && fx > 0) audInr = fx.toDouble();
+    fxUpdated = DateTime.tryParse('${j['fxUpdated']}');
+    fxSource = '${j['fxSource'] ?? 'saved'}';
+    fxManual = j['fxManual'] == true;
+    if (j.containsKey('apiKey')) apiKey = '${j['apiKey'] ?? ''}';
+    model = '${j['model'] ?? ClaudeService.defaultModel}';
+    if (j['aiProvider'] is String) aiProvider = j['aiProvider'] as String;
+    if (j['localBaseUrl'] is String) localBaseUrl = j['localBaseUrl'] as String;
+    if (j['localModel'] is String) localModel = j['localModel'] as String;
+    if (j.containsKey('localApiKey')) localApiKey = '${j['localApiKey'] ?? ''}';
+    if (j['rulesJson'] is String) rulesJson = j['rulesJson'] as String;
+    rulesFetchedAt = DateTime.tryParse('${j['rulesFetchedAt']}');
+    dismissedUpdate = '${j['dismissedUpdate'] ?? ''}';
+    lastUpdateCheck = DateTime.tryParse('${j['lastUpdateCheck']}');
+    chats = {};
+    final c = j['chats'];
+    if (c is Map) {
+      c.forEach((k, v) {
+        chats['$k'] = (v as List)
+            .map((e) => ChatMsg.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList();
+      });
+    }
+    if (save) this.save();
+  }
+
+  /// Export without the API key, safe to share as a backup.
+  String exportJson() {
+    final j = toJson()
+      ..remove('apiKey')
+      ..remove('localApiKey')
+      ..remove('rulesJson');
+    return const JsonEncoder.withIndent('  ').convert(j);
+  }
+
+  Future<void> save() async {
+    notifyListeners();
+    try {
+      final f = await _file();
+      await f.writeAsString(jsonEncode(toJson()));
+    } catch (_) {}
+  }
+
+  // ---------------------------------------------------------------- updates
+  /// Applies a rules file if it parses and is not older than the built-in one.
+  bool _applyRules(String raw) {
+    try {
+      final r = TaxRules.parse(raw);
+      if (compareVersions(r.version, TaxRules.defaults.version) < 0) {
+        return false; // the app already ships newer rules
+      }
+      activeRules = r;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Downloads rules/tax_rules.json. Returns a short status message.
+  Future<String> refreshRules() async {
+    if (!kUpdatesConfigured) {
+      return 'Set your GitHub repo in lib/config.dart to enable rule updates.';
+    }
+    final raw = await UpdateService.fetchRules();
+    if (raw == null) return 'Could not reach GitHub. Using rules ${activeRules.version}.';
+    final before = activeRules.version;
+    if (!_applyRules(raw)) {
+      return 'Downloaded rules were invalid or older. Keeping ${activeRules.version}.';
+    }
+    rulesJson = raw;
+    rulesFetchedAt = DateTime.now();
+    await save();
+    return activeRules.version == before
+        ? 'Tax rules are up to date (${activeRules.version}).'
+        : 'Tax rules updated to ${activeRules.version}.';
+  }
+
+  /// Checks GitHub Releases. Automatic checks run at most every 12 hours.
+  Future<String> checkForUpdate({bool manual = false}) async {
+    if (kIsPlayBuild) return 'Updates for this app come from Google Play.';
+    if (!kSelfUpdate) {
+      return 'Set your GitHub repo in lib/config.dart to enable update checks.';
+    }
+    final now = DateTime.now();
+    if (!manual &&
+        lastUpdateCheck != null &&
+        now.difference(lastUpdateCheck!) < const Duration(hours: 12)) {
+      return '';
+    }
+    final r = await UpdateService.latestRelease();
+    lastUpdateCheck = now;
+    if (r == null) {
+      await save();
+      return 'Could not reach GitHub Releases.';
+    }
+    if (compareVersions(r.version, kAppVersion) > 0) {
+      update = r;
+      if (manual) dismissedUpdate = '';
+      await save();
+      return 'Version ${r.version} is available.';
+    }
+    update = null;
+    await save();
+    return 'You have the latest version ($kAppVersion).';
+  }
+
+  void dismissUpdate() {
+    if (update != null) dismissedUpdate = update!.version;
+    save();
+  }
+
+  bool get showUpdateBanner =>
+      kSelfUpdate && update != null && update!.version != dismissedUpdate;
+
+  // --------------------------------------------------------------------- fx
+  Future<bool> refreshFx() async {
+    if (fxManual) return false;
+    final q = await FxService.fetchAudInr();
+    if (q == null) return false;
+    audInr = q.audInr;
+    fxUpdated = q.fetchedAt;
+    fxSource = q.source;
+    await save();
+    return true;
+  }
+
+  double toAud(double amount, String currency) =>
+      currency == 'INR' ? amount / audInr : amount;
+  double toInr(double amount, String currency) =>
+      currency == 'AUD' ? amount * audInr : amount;
+
+  // --------------------------------------------------------------- profiles
+  void finishOnboarding(Profile first, {bool addExamples = false}) {
+    profiles.add(first);
+    if (addExamples) {
+      profiles.addAll([Profile.loanStarter(), Profile.homeStarter()]);
+    }
+    activeId = first.id;
+    onboarded = true;
+    save();
+    refreshFx();
+  }
+
+  void loadExamples() {
+    final a = Profile.loanStarter();
+    profiles.addAll([a, Profile.homeStarter()]);
+    activeId = a.id;
+    onboarded = true;
+    save();
+    refreshFx();
+  }
+
+  void switchProfile(String id) {
+    activeId = id;
+    save();
+  }
+
+  void addProfile(String name, {bool loanTemplate = false}) {
+    final np = loanTemplate ? Profile.loanStarter() : Profile.homeStarter();
+    np.name = name;
+    profiles.add(np);
+    activeId = np.id;
+    save();
+  }
+
+  void deleteProfile(String id) {
+    if (profiles.length <= 1) return;
+    profiles.removeWhere((x) => x.id == id);
+    chats.remove(id);
+    if (activeId == id) activeId = profiles.first.id;
+    save();
+  }
+
+  // ------------------------------------------------------------ transactions
+  void addTxn(Txn t) {
+    p.txns.add(t);
+    save();
+  }
+
+  void updateTxn(Txn t) {
+    final i = p.txns.indexWhere((x) => x.id == t.id);
+    if (i >= 0) p.txns[i] = t;
+    save();
+  }
+
+  void deleteTxn(String id) {
+    p.txns.removeWhere((x) => x.id == id);
+    save();
+  }
+
+  /// Adds new transactions, skipping duplicates. Returns number added.
+  int importTxns(List<Txn> list) {
+    final seen = p.txns.map((t) => t.dedupeKey).toSet();
+    int added = 0;
+    for (final t in list) {
+      if (seen.add(t.dedupeKey)) {
+        p.txns.add(t);
+        added++;
+      }
+    }
+    save();
+    return added;
+  }
+
+  // -------------------------------------------------------------- analytics
+  bool get salaryStarted =>
+      p.salaryStart == null || !p.salaryStart!.isAfter(DateTime.now());
+
+  int get monthsUntilSalary {
+    if (salaryStarted) return 0;
+    final now = DateTime.now();
+    final s = p.salaryStart!;
+    final m = (s.year - now.year) * 12 + s.month - now.month;
+    return m < 0 ? 0 : m;
+  }
+
+  TakeHome _takeHome(bool withSalary) {
+    final base = (withSalary
+            ? (p.salaryIncludesSuper ? p.grossSalaryAud / superDivisor : p.grossSalaryAud)
+            : 0.0) +
+        p.otherMonthlyIncomeAud * 12;
+    return auTakeHome(base, medicareExempt: p.tax.medicareExempt);
+  }
+
+  /// Steady-state take-home once the salary is being paid (used for plans).
+  TakeHome get takeHome => _takeHome(true);
+
+  /// Take-home right now (before a future salary start, only other income).
+  TakeHome get takeHomeNow => _takeHome(salaryStarted);
+
+  /// Medicare levy the user would save per year by claiming the exemption.
+  double get medicareSavingIfExempt =>
+      p.tax.medicareExempt ? 0.0 : _takeHome(true).taxable * activeRules.medicareRate;
+
+  double accountBalance(Account a) => p.txns
+      .where((t) => t.accountId == a.id)
+      .fold(a.openingBalance, (s, t) => s + t.amount);
+
+  /// Spending by category (AUD) for the calendar month containing [month].
+  Map<String, double> spendByCategory(DateTime month) {
+    final out = <String, double>{};
+    for (final t in p.txns) {
+      if (t.date.year != month.year || t.date.month != month.month) continue;
+      if (t.amount >= 0 || kNonSpending.contains(t.category)) continue;
+      final acc = p.accountById(t.accountId);
+      if (acc == null || acc.kind == AccountKind.loan) continue;
+      out[t.category] =
+          (out[t.category] ?? 0.0) + toAud(-t.amount, acc.currency);
+    }
+    return out;
+  }
+
+  double monthSpend(DateTime month) =>
+      spendByCategory(month).values.fold(0.0, (s, v) => s + v);
+
+  /// Average monthly spend over the last 3 complete months with data,
+  /// falling back to the user's estimate.
+  double get avgMonthlySpend {
+    final now = DateTime.now();
+    final vals = <double>[];
+    for (int i = 1; i <= 3; i++) {
+      final m = DateTime(now.year, now.month - i, 1);
+      final v = monthSpend(m);
+      if (v > 0) vals.add(v);
+    }
+    if (vals.isEmpty) return p.monthlyExpenseEstimateAud;
+    return vals.reduce((a, b) => a + b) / vals.length;
+  }
+
+  /// AUD sent to India / loan / savings this month.
+  double monthGoalTransfers(DateTime month) {
+    double s = 0;
+    for (final t in p.txns) {
+      if (t.date.year != month.year || t.date.month != month.month) continue;
+      if (t.amount >= 0) continue;
+      if (t.category == 'Remittance to India' ||
+          t.category == 'Loan repayment' ||
+          t.category == 'Savings / investment') {
+        final acc = p.accountById(t.accountId);
+        // Count money leaving Australia only, so an AUD remittance and the
+        // EMI paid from NRE are not double counted.
+        if (acc != null && acc.currency == 'AUD') {
+          s += -t.amount;
+        }
+      }
+    }
+    return s;
+  }
+
+  /// Surplus once salary is flowing (what plans are built on).
+  double get monthlySurplusAud => takeHome.monthlyNet - avgMonthlySpend;
+
+  /// Surplus this month.
+  double get currentSurplusAud => takeHomeNow.monthlyNet - avgMonthlySpend;
+
+  /// Interest the loan will charge over the next 12 months on the current plan.
+  double get loanInterestNext12 {
+    final run = loanPlanned;
+    if (run.rows.isEmpty) return p.loan.balanceInr * p.loan.annualRate;
+    return run.rows.take(12).fold(0.0, (s, r) => s + r.interest);
+  }
+
+  // ------------------------------------------------------------------- tax
+  (IndiaTaxResult, IndiaTaxResult, IndiaTaxResult) get indiaTax {
+    final t = p.tax;
+    return indiaTaxCompare(
+      nroInterest: t.nroInterestInr,
+      rentReceived: t.rentInr,
+      otherIncome: t.otherIndiaIncomeInr,
+      eduLoanInterest: t.eduLoanInterestInr,
+      tds: t.tdsInr,
+      nreInterest: t.nreInterestInr,
+      hasTrc: t.hasTrc,
+    );
+  }
+
+  AuYearEstimate auEstimate([int? fyStartYear]) {
+    final fy = fyStartYear ?? fyStartYearFor(DateTime.now());
+    final t = p.tax;
+    final base = p.salaryIncludesSuper ? p.grossSalaryAud / superDivisor : p.grossSalaryAud;
+    double foreignAud = 0, foreignTaxAud = 0;
+    if (!t.auTempResident) {
+      // Australian residents who are not temporary residents declare
+      // worldwide income, including NRE interest that is exempt in India.
+      foreignAud =
+          (t.nroInterestInr + t.nreInterestInr + t.rentInr + t.otherIndiaIncomeInr) /
+              audInr;
+      foreignTaxAud = indiaTax.$3.liability / audInr;
+    }
+    // Use real payslip / myGov figures when they belong to this FY.
+    final useYtd = t.auYtdFy == fy && t.auYtdIncome > 0;
+    final asOf = t.auYtdAsOf ?? DateTime.now();
+    final salaryFrom = p.salaryStart != null && p.salaryStart!.isAfter(asOf)
+        ? p.salaryStart!
+        : asOf;
+    return auYearEstimate(
+      fyStartYear: fy,
+      annualSalary: base,
+      monthsWorkedInFy: monthsWorkedInFy(fy, p.salaryStart),
+      otherTaxedIncome: p.otherMonthlyIncomeAud * 12,
+      otherUntaxedIncome: t.auBankInterestAud,
+      foreignIncomeAud: foreignAud,
+      foreignTaxPaidAud: foreignTaxAud,
+      workExpenses: t.workExpensesAud,
+      medicareExempt: t.medicareExempt,
+      ytdTaxedIncome: useYtd ? t.auYtdIncome : null,
+      ytdWithheld: useYtd ? t.auYtdWithheld : null,
+      remainingSalaryMonths: base > 0 ? monthsLeftInFy(fy, salaryFrom) : 0.0,
+      remainingMonths: monthsLeftInFy(fy, asOf),
+    );
+  }
+
+  List<Deadline> get deadlines => upcomingDeadlines(DateTime.now(),
+      indiaAdvanceTax: indiaTax.$3.refund < -activeRules.advanceTaxThreshold,
+      medicareExempt: p.tax.medicareExempt);
+
+  // ----------------------------------------------------------- remittances
+  /// (AUD sent, INR received, cost in INR vs live mid-market at the time).
+  (double, double, double) remittanceStats({DateTime? since}) {
+    double aud = 0, inr = 0, cost = 0;
+    for (final t in p.txns) {
+      if (t.counterAmount == null || t.midRate == null || t.amount >= 0) continue;
+      if (since != null && t.date.isBefore(since)) continue;
+      final acc = p.accountById(t.accountId);
+      if (acc == null || acc.currency != 'AUD') continue;
+      aud += -t.amount;
+      inr += t.counterAmount!;
+      cost += -t.amount * t.midRate! - t.counterAmount!;
+    }
+    return (aud, inr, cost);
+  }
+
+  // --------------------------------------------------------------- payday
+  /// Per-fortnight split of take-home pay.
+  Map<String, double> get paydayPlan {
+    const k = 12 / 26;
+    final pay = takeHome.monthlyNet * k;
+    final living = avgMonthlySpend * k;
+    final loan = p.loan.enabled ? p.loan.plannedMonthlyAud * k : 0.0;
+    final home = p.home.enabled ? homePlan.monthlySaving / audInr * k : 0.0;
+    final emergencyTarget = avgMonthlySpend * 3;
+    final left = pay - living - loan - home;
+    final buffer = p.emergencyFundAud < emergencyTarget && left > 0
+        ? (left * 0.5)
+        : 0.0;
+    return {
+      'Take-home pay': pay,
+      'Living costs': living,
+      if (p.loan.enabled) 'Loan (send to NRE → Credila)': loan,
+      if (p.home.enabled) 'Home fund (send to NRE FD)': home,
+      if (buffer > 0) 'Emergency fund (AU savings)': buffer,
+      'Free to spend': left - buffer,
+    };
+  }
+
+  PayoffResult get loanPlanned => simulatePayoff(
+        balance: p.loan.balanceInr,
+        annualRate: p.loan.annualRate,
+        monthlyPayment: p.loan.plannedMonthlyAud * audInr,
+        lumpSum: p.loan.lumpSumInr,
+        lumpSumMonth: p.loan.lumpSumMonth,
+      );
+
+  /// Months the user can actually save before buying (salary may start later).
+  int get homeSavingMonths {
+    final m = p.home.monthsToBuy - monthsUntilSalary;
+    return m < 1 ? 1 : m;
+  }
+
+  HomePlan get homePlan => planHome(
+        price: p.home.priceInr,
+        downPct: p.home.downPct,
+        costsPct: p.home.costsPct,
+        monthsToBuy: homeSavingMonths,
+        savingsReturn: p.home.savingsReturn,
+        currentSaved: p.home.savedInr,
+        loanRate: p.home.loanRate,
+        loanYears: p.home.loanYears,
+      );
+
+  /// Snapshot handed to the AI advisor as context.
+  String advisorContext() {
+    final th = takeHome;
+    final now = DateTime.now();
+    final lastMonth = DateTime(now.year, now.month - 1, 1);
+    final b = StringBuffer()
+      ..writeln('Profile: ${p.name}')
+      ..writeln('Today: ${now.toIso8601String().substring(0, 10)}')
+      ..writeln('FX: 1 AUD = ${audInr.toStringAsFixed(2)} INR ($fxSource)')
+      ..writeln(
+          'Gross salary: ${formatMoney(p.grossSalaryAud, 'AUD')} (includes super: ${p.salaryIncludesSuper})')
+      ..writeln(
+          'Est. take-home: ${formatMoney(th.monthlyNet, 'AUD')}/month after AU tax and Medicare (FY rules in app)')
+      ..writeln(
+          'Average monthly spending: ${formatMoney(avgMonthlySpend, 'AUD')}')
+      ..writeln('Monthly surplus before goals: ${formatMoney(monthlySurplusAud, 'AUD')}')
+      ..writeln('Accounts:');
+    for (final a in p.accounts) {
+      b.writeln(
+          ' - ${a.name} [${a.kind.label}, ${a.currency}] balance ${formatMoney(accountBalance(a), a.currency)}');
+    }
+    final cats = spendByCategory(lastMonth).entries.toList()
+      ..sort((x, y) => y.value.compareTo(x.value));
+    if (cats.isNotEmpty) {
+      b.writeln('Last month spending by category (AUD):');
+      for (final e in cats.take(10)) {
+        b.writeln(' - ${e.key}: ${e.value.toStringAsFixed(0)}');
+      }
+    }
+    final t = p.tax;
+    final au = auEstimate();
+    final (_, _, ind) = indiaTax;
+    b
+      ..writeln('Salary start: ${p.salaryStart == null ? 'already earning' : p.salaryStart!.toIso8601String().substring(0, 10)}; other work income ${formatMoney(p.otherMonthlyIncomeAud, 'AUD')}/month')
+      ..writeln('AU residency: temporary resident=${t.auTempResident}, Medicare levy exempt=${t.medicareExempt}')
+      ..writeln('AU FY ${au.fyStartYear}-${au.fyStartYear + 1} estimate: taxable ${formatMoney(au.taxable, 'AUD')}, liability ${formatMoney(au.liability, 'AUD')}, est. withheld ${formatMoney(au.withheld, 'AUD')}, refund ${formatMoney(au.refund, 'AUD')}')
+      ..writeln('India (NRI): NRO interest ${formatMoney(t.nroInterestInr, 'INR')}, NRE interest ${formatMoney(t.nreInterestInr, 'INR')} (exempt), rent ${formatMoney(t.rentInr, 'INR')}, TDS ${formatMoney(t.tdsInr, 'INR')}, TRC filed=${t.hasTrc}')
+      ..writeln(' Best regime: ${ind.regime == IndiaRegime.newRegime ? 'new' : 'old'}, liability ${formatMoney(ind.liability, 'INR')}, refund ${formatMoney(ind.refund, 'INR')}, must file ITR-2=${ind.mustFile}');
+    final (sentAud, gotInr, costInr) = remittanceStats();
+    if (sentAud > 0) {
+      b.writeln('Remittances logged: ${formatMoney(sentAud, 'AUD')} -> ${formatMoney(gotInr, 'INR')}, cost vs mid-market ${formatMoney(costInr, 'INR')}');
+    }
+    if (p.loan.enabled) {
+      final l = p.loan;
+      final tgtEmi = emi(l.balanceInr, l.annualRate, l.targetMonths);
+      final plan = loanPlanned;
+      b
+        ..writeln('LOAN GOAL: ${l.lender}, outstanding ${formatMoney(l.balanceInr, 'INR')}, rate ${(l.annualRate * 100).toStringAsFixed(2)}%')
+        ..writeln(' Target ${l.targetMonths} months needs EMI ${formatMoney(tgtEmi, 'INR')} = ${formatMoney(tgtEmi / audInr, 'AUD')}/month')
+        ..writeln(' Planned ${formatMoney(l.plannedMonthlyAud, 'AUD')}/month -> ${plan.neverPaysOff ? 'never pays off' : 'paid off in ${formatMonths(plan.months)}, total interest ${formatMoney(plan.totalInterest, 'INR')}'}');
+    }
+    if (p.home.enabled) {
+      final h = homePlan;
+      b
+        ..writeln('HOME GOAL: ${p.home.label}, price ${formatMoney(h.price, 'INR')}, down ${(p.home.downPct * 100).round()}%, purchase costs ${(p.home.costsPct * 100).toStringAsFixed(1)}%')
+        ..writeln(' Cash needed ${formatMoney(h.cashNeeded, 'INR')} in ${p.home.monthsToBuy} months, already saved ${formatMoney(p.home.savedInr, 'INR')}')
+        ..writeln(' Monthly saving needed ${formatMoney(h.monthlySaving, 'INR')} = ${formatMoney(h.monthlySaving / audInr, 'AUD')}')
+        ..writeln(' Then home loan ${formatMoney(h.loanAmount, 'INR')} at ${(p.home.loanRate * 100).toStringAsFixed(2)}% for ${p.home.loanYears}y, EMI ${formatMoney(h.loanEmi, 'INR')}');
+    }
+    return b.toString();
+  }
+}
+
+class AppScope extends InheritedNotifier<AppState> {
+  const AppScope({super.key, required AppState state, required super.child})
+      : super(notifier: state);
+
+  static AppState of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<AppScope>()!.notifier!;
+}

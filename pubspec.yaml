@@ -1,0 +1,33 @@
+name: paisapilot
+description: Personal finance agent for Indians in Australia - loan payoff, home goal, AUD/INR expenses, NRE/NRO, AI advisor.
+publish_to: "none"
+version: 1.1.0+2
+
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.2.2
+  path_provider: ^2.1.4
+  file_picker: ^10.3.3
+  url_launcher: ^6.3.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+  flutter_launcher_icons: ^0.14.1
+
+# Generate app icons with:  dart run flutter_launcher_icons
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "assets/icon/icon.png"
+  adaptive_icon_background: "#0F7B6C"
+  adaptive_icon_foreground: "assets/icon/icon_foreground.png"
+  remove_alpha_ios: true
+
+flutter:
+  uses-material-design: true

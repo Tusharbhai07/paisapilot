@@ -1,0 +1,135 @@
+# One-time Android setup for PaisaPilot (Windows PowerShell).
+# Run AFTER:  flutter create . --org com.yourname --project-name paisapilot --platforms android
+#
+# It:
+#   1. creates your release (upload) signing key outside the project folder
+#   2. writes android/key.properties (git-ignored) pointing at it
+#   3. makes release builds use that key and target Android 16 (API 36)
+#   4. adds internet access + browser-link permission and the app name
+# Safe to re-run: steps already done are skipped.
+$ErrorActionPreference = "Stop"
+Set-Location (Join-Path $PSScriptRoot "..")
+
+# UTF-8 (no BOM) file helpers that work the same in Windows PowerShell 5 and PowerShell 7
+function Read-Text($p) { [IO.File]::ReadAllText((Resolve-Path $p).Path) }
+function Write-Text($p, $t) { [IO.File]::WriteAllText((Join-Path (Get-Location) $p), $t) }
+
+$gradle = "android/app/build.gradle.kts"
+$manifest = "android/app/src/main/AndroidManifest.xml"
+if (!(Test-Path $gradle)) {
+  throw "$gradle not found. Run 'flutter create . --org com.yourname --project-name paisapilot --platforms android' first (Flutter 3.29 or newer)."
+}
+
+# ---------------------------------------------------------------- 1. signing key
+$keystore = Join-Path $HOME "paisapilot-upload.jks"
+$props = "android/key.properties"
+if (!(Test-Path $props)) {
+  if (Test-Path $keystore) {
+    Write-Host "Found existing key at $keystore"
+    $sec = Read-Host "Enter that key's password" -AsSecureString
+  } else {
+    $keytool = (Get-Command keytool -ErrorAction SilentlyContinue).Source
+    if (!$keytool) {
+      foreach ($p in @(
+          "$env:ProgramFiles\Android\Android Studio\jbr\bin\keytool.exe",
+          "$env:LOCALAPPDATA\Programs\Android Studio\jbr\bin\keytool.exe",
+          "$env:ProgramFiles\Android\Android Studio\jre\bin\keytool.exe")) {
+        if (Test-Path $p) { $keytool = $p; break }
+      }
+    }
+    if (!$keytool) { throw "keytool not found. Install Android Studio (it includes Java), then re-run." }
+    Write-Host "Creating your upload key at $keystore"
+    Write-Host "Choose a password (at least 6 characters). WRITE IT DOWN - you need it for every release."
+    $sec = Read-Host "Key password" -AsSecureString
+    $sec2 = Read-Host "Repeat password" -AsSecureString
+    $a = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec))
+    $b = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec2))
+    if ($a -ne $b) { throw "Passwords did not match." }
+    if ($a.Length -lt 6) { throw "Password must be at least 6 characters." }
+    & $keytool -genkeypair -v -keystore $keystore -storetype JKS -keyalg RSA -keysize 2048 `
+      -validity 10000 -alias upload -storepass $a -keypass $a -dname "CN=PaisaPilot, O=Personal, C=AU"
+    if ($LASTEXITCODE -ne 0) { throw "keytool failed." }
+  }
+  $pw = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec))
+  $ksPath = $keystore -replace '\\', '/'
+  @"
+storePassword=$pw
+keyPassword=$pw
+keyAlias=upload
+storeFile=$ksPath
+"@ | Set-Content $props -Encoding ASCII
+  Write-Host "Wrote $props (never commit this file)."
+} else {
+  Write-Host "$props already exists - keeping it."
+}
+
+# ------------------------------------------------------------ 2. gradle signing
+$t = Read-Text $gradle
+if ($t -notmatch 'keystoreProperties') {
+  $t = "import java.io.FileInputStream`nimport java.util.Properties`n`n" + $t
+  $m = [regex]::Match($t, '(?s)plugins\s*\{.*?\n\}')
+  if (!$m.Success) { throw "Could not find the plugins block in $gradle" }
+  $loader = @'
+
+
+val keystoreProperties = Properties()
+val keystorePropertiesFile = rootProject.file("key.properties")
+if (keystorePropertiesFile.exists()) {
+    keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+}
+'@
+  $t = $t.Insert($m.Index + $m.Length, $loader)
+
+  $signing = @'
+    signingConfigs {
+        create("release") {
+            keyAlias = keystoreProperties["keyAlias"] as String?
+            keyPassword = keystoreProperties["keyPassword"] as String?
+            storeFile = keystoreProperties["storeFile"]?.let { file(it) }
+            storePassword = keystoreProperties["storePassword"] as String?
+        }
+    }
+
+    buildTypes {
+'@
+  $i = $t.IndexOf("    buildTypes {")
+  if ($i -lt 0) { throw "Could not find 'buildTypes {' in $gradle" }
+  $t = $t.Remove($i, "    buildTypes {".Length).Insert($i, $signing)
+
+  $old = 'signingConfig = signingConfigs.getByName("debug")'
+  $new = 'signingConfig = if (keystorePropertiesFile.exists()) signingConfigs.getByName("release") else signingConfigs.getByName("debug")'
+  if ($t.Contains($old)) { $t = $t.Replace($old, $new) } else { Write-Warning "Release signingConfig line not found; check $gradle by hand." }
+  Write-Host "Release builds now use your upload key."
+}
+# Google Play requires targeting Android 16 (API 36) from 31 Aug 2026.
+$t = $t.Replace("targetSdk = flutter.targetSdkVersion", "targetSdk = maxOf(flutter.targetSdkVersion, 36)")
+$t = $t.Replace("compileSdk = flutter.compileSdkVersion", "compileSdk = maxOf(flutter.compileSdkVersion, 36)")
+Write-Text $gradle $t
+
+# ------------------------------------------------------------------ 3. manifest
+$x = Read-Text $manifest
+if ($x -notmatch 'android.permission.INTERNET') {
+  $add = @'
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
+    </queries>
+'@
+  $i = $x.IndexOf("<application")
+  $x = $x.Insert($i, $add.TrimStart() + "`n    ")
+  Write-Host "Added internet permission and browser-link query."
+}
+$x = $x.Replace('android:label="paisapilot"', 'android:label="PaisaPilot"')
+Write-Text $manifest $x
+
+Write-Host ""
+Write-Host "Done. Next:"
+Write-Host "  dart run flutter_launcher_icons     (app icon)"
+Write-Host "  flutter test"
+Write-Host "  flutter run                          (phone connected)"
+Write-Host ""
+Write-Host "BACK UP $keystore and its password (e.g. in a password manager)."
+Write-Host "Without them you can never update the app on phones or Google Play."
