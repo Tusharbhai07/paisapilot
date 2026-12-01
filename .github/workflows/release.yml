@@ -1,0 +1,87 @@
+# Build PaisaPilot on GitHub and publish a release with the APK.
+# Run it from: Actions tab -> "Build and release" -> Run workflow.
+# Needs two repository secrets (Settings -> Secrets and variables -> Actions):
+#   KEYSTORE_BASE64    your paisapilot-upload.jks, base64-encoded
+#   KEYSTORE_PASSWORD  the password you chose in tool/setup_android
+name: Build and release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "New version, e.g. 1.2.0 (must be higher than the last release)"
+        required: true
+      notes:
+        description: "What changed (shown in the app's update banner)"
+        required: true
+        default: "Improvements and fixes."
+
+permissions:
+  contents: write
+
+env:
+  APP_ORG: com.tusharsapps   # must match the --org you used on your PC
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check version format
+        run: |
+          [[ "${{ inputs.version }}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Version must look like 1.2.0"; exit 1; }
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Create Android project
+        run: flutter create . --org "$APP_ORG" --project-name paisapilot --platforms android
+
+      - name: Add signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          [[ -n "$KEYSTORE_BASE64" && -n "$KEYSTORE_PASSWORD" ]] || { echo "Add the KEYSTORE_BASE64 and KEYSTORE_PASSWORD secrets first."; exit 1; }
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+          printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=upload\nstoreFile=%s\n' \
+            "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" "$RUNNER_TEMP/upload.jks" > android/key.properties
+          bash tool/setup_android.sh
+
+      - name: Set version and bundle tax rules
+        run: |
+          V="${{ inputs.version }}"
+          sed -i -E "s/^version:.*/version: ${V}+${{ github.run_number }}/" pubspec.yaml
+          sed -i -E "s/kAppVersion = '[^']*'/kAppVersion = '${V}'/" lib/config.dart
+          python3 - <<'PY'
+          src = open('lib/rules.dart').read()
+          rules = open('rules/tax_rules.json').read().rstrip()
+          i = src.index("r'''") + 4
+          j = src.rindex("''';")
+          open('lib/rules.dart', 'w').write(src[:i] + "\n" + rules + "\n" + src[j:])
+          PY
+
+      - name: Icons, tests and build
+        run: |
+          rm -f test/widget_test.dart
+          flutter pub get
+          dart run flutter_launcher_icons
+          flutter test
+          flutter build apk --release
+          cp build/app/outputs/flutter-apk/app-release.apk "paisapilot-${{ inputs.version }}.apk"
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ inputs.version }}
+          name: PaisaPilot ${{ inputs.version }}
+          body: ${{ inputs.notes }}
+          files: paisapilot-${{ inputs.version }}.apk
