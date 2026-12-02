@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show Platform;
 
 import 'package:http/http.dart' as http;
 
@@ -8,10 +9,10 @@ class ReleaseInfo {
   final String version; // without the leading "v"
   final String notes;
   final String pageUrl;
-  final String? apkUrl;
+  final String? downloadUrl; // the APK on Android, the zip on macOS
   final DateTime? publishedAt;
   const ReleaseInfo(
-      this.version, this.notes, this.pageUrl, this.apkUrl, this.publishedAt);
+      this.version, this.notes, this.pageUrl, this.downloadUrl, this.publishedAt);
 }
 
 /// Compares dotted versions like "1.10.2" or "v2026.11.1". Returns <0, 0, >0.
@@ -33,6 +34,12 @@ int compareVersions(String a, String b) {
 class UpdateService {
   static const _timeout = Duration(seconds: 10);
 
+  /// Whether a release file is the build for this device.
+  static bool _isForThisPlatform(String fileName) {
+    final n = fileName.toLowerCase();
+    return Platform.isMacOS ? n.endsWith('-macos.zip') : n.endsWith('.apk');
+  }
+
   /// Latest published GitHub release, or null if unavailable.
   static Future<ReleaseInfo?> latestRelease() async {
     if (!kUpdatesConfigured) return null;
@@ -46,11 +53,11 @@ class UpdateService {
       ).timeout(_timeout);
       if (r.statusCode != 200) return null;
       final j = jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
-      String? apk;
+      String? download;
       for (final a in (j['assets'] as List? ?? const [])) {
         final m = a as Map;
-        if ('${m['name']}'.toLowerCase().endsWith('.apk')) {
-          apk = '${m['browser_download_url']}';
+        if (_isForThisPlatform('${m['name']}')) {
+          download = '${m['browser_download_url']}';
           break;
         }
       }
@@ -58,7 +65,7 @@ class UpdateService {
         '${j['tag_name'] ?? ''}'.replaceFirst(RegExp(r'^[vV]'), ''),
         '${j['body'] ?? ''}'.trim(),
         '${j['html_url'] ?? 'https://github.com/$kGithubRepo/releases'}',
-        apk,
+        download,
         DateTime.tryParse('${j['published_at']}'),
       );
     } catch (_) {

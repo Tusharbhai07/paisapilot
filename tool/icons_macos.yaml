@@ -1,0 +1,8 @@
+# Icon config for the macOS app, used by tool/setup_macos.sh.
+# Kept separate from pubspec.yaml so Android-only builds don't look for macos/.
+flutter_launcher_icons:
+  android: false
+  ios: false
+  macos:
+    generate: true
+    image_path: "assets/icon/icon.png"

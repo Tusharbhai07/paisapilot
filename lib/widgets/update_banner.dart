@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -59,7 +61,9 @@ Future<void> showUpdateDetails(BuildContext context) async {
             Text(u.notes.isEmpty ? 'No release notes.' : u.notes),
             const SizedBox(height: 12),
             Text(
-              'The APK downloads in your browser. Open it and tap Install. Your data stays: the new version installs over the old one.',
+              Platform.isMacOS
+                  ? 'The zip downloads in your browser. Open it and drag PaisaPilot into Applications, replacing the old copy. Your data stays.'
+                  : 'The APK downloads in your browser. Open it and tap Install. Your data stays: the new version installs over the old one.',
               style: Theme.of(ctx).textTheme.bodySmall,
             ),
           ],
@@ -77,7 +81,7 @@ Future<void> showUpdateDetails(BuildContext context) async {
           icon: const Icon(Icons.download),
           label: const Text('Download'),
           onPressed: () async {
-            final ok = await launchUrl(Uri.parse(u.apkUrl ?? u.pageUrl),
+            final ok = await launchUrl(Uri.parse(u.downloadUrl ?? u.pageUrl),
                 mode: LaunchMode.externalApplication);
             if (ctx.mounted) {
               Navigator.pop(ctx);

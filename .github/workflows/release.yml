@@ -1,8 +1,11 @@
-# Build PaisaPilot on GitHub and publish a release with the APK.
+# Build PaisaPilot on GitHub and publish a release with the Android APK and the Mac app.
 # Run it from: Actions tab -> "Build and release" -> Run workflow.
 # Needs two repository secrets (Settings -> Secrets and variables -> Actions):
 #   KEYSTORE_BASE64    your paisapilot-upload.jks, base64-encoded
 #   KEYSTORE_PASSWORD  the password you chose in tool/setup_android
+# The release is only published if both the Android and the Mac builds succeed.
+# Tick "build_only" to test a branch: both files are built and attached to the
+# run (Artifacts, at the bottom of its page) but no release is published.
 name: Build and release
 
 on:
@@ -15,6 +18,10 @@ on:
         description: "What changed (shown in the app's update banner)"
         required: true
         default: "Improvements and fixes."
+      build_only:
+        description: "Test build only: don't publish a release (download the files from this run's page)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -23,14 +30,13 @@ env:
   APP_ORG: com.tusharsapps   # must match the --org you used on your PC
 
 jobs:
-  build:
+  android:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check version format
-        run: |
-          [[ "${{ inputs.version }}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Version must look like 1.2.0"; exit 1; }
+      - name: Set version and bundle tax rules
+        run: python3 tool/prepare_build.py "${{ inputs.version }}" "${{ github.run_number }}"
 
       - uses: actions/setup-java@v4
         with:
@@ -56,19 +62,6 @@ jobs:
             "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" "$RUNNER_TEMP/upload.jks" > android/key.properties
           bash tool/setup_android.sh
 
-      - name: Set version and bundle tax rules
-        run: |
-          V="${{ inputs.version }}"
-          sed -i -E "s/^version:.*/version: ${V}+${{ github.run_number }}/" pubspec.yaml
-          sed -i -E "s/kAppVersion = '[^']*'/kAppVersion = '${V}'/" lib/config.dart
-          python3 - <<'PY'
-          src = open('lib/rules.dart').read()
-          rules = open('rules/tax_rules.json').read().rstrip()
-          i = src.index("r'''") + 4
-          j = src.rindex("''';")
-          open('lib/rules.dart', 'w').write(src[:i] + "\n" + rules + "\n" + src[j:])
-          PY
-
       - name: Icons, tests and build
         run: |
           rm -f test/widget_test.dart
@@ -78,10 +71,65 @@ jobs:
           flutter build apk --release
           cp build/app/outputs/flutter-apk/app-release.apk "paisapilot-${{ inputs.version }}.apk"
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: paisapilot-${{ inputs.version }}.apk
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set version and bundle tax rules
+        run: python3 tool/prepare_build.py "${{ inputs.version }}" "${{ github.run_number }}"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Create macOS project
+        run: |
+          flutter create . --org "$APP_ORG" --project-name paisapilot --platforms macos
+          rm -f test/widget_test.dart
+          flutter pub get
+          bash tool/setup_macos.sh
+
+      - name: Build
+        run: flutter build macos --release
+
+      # Not notarized (no Apple Developer account): the first open needs
+      # System Settings -> Privacy & Security -> Open Anyway.
+      - name: Zip the app
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent \
+            build/macos/Build/Products/Release/PaisaPilot.app \
+            "paisapilot-${{ inputs.version }}-macos.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: paisapilot-${{ inputs.version }}-macos.zip
+          if-no-files-found: error
+
+  release:
+    needs: [android, macos]
+    if: ${{ !inputs.build_only }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ inputs.version }}
+          target_commitish: ${{ github.sha }}   # tag the commit that was built
           name: PaisaPilot ${{ inputs.version }}
           body: ${{ inputs.notes }}
-          files: paisapilot-${{ inputs.version }}.apk
+          files: |
+            paisapilot-${{ inputs.version }}.apk
+            paisapilot-${{ inputs.version }}-macos.zip

@@ -5,7 +5,7 @@
 const String kAppVersion = '1.1.0';
 
 /// Your public GitHub repository as "username/repo", e.g. "tushar/paisapilot".
-/// Releases (APKs) and rules/tax_rules.json are read from here.
+/// Releases (Android APK, macOS zip) and rules/tax_rules.json are read from here.
 const String kGithubRepo = 'Tusharbhai07/paisapilot';
 
 const String kRulesBranch = 'main';

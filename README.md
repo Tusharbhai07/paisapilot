@@ -64,6 +64,25 @@ To install without a cable, run `flutter build apk --release` and copy `build/ap
 
 To use the advisor, paste an Anthropic API key into Settings → AI advisor. The key stays on the phone and backups leave it out.
 
+### On a Mac
+
+Each release built by the **Build and release** GitHub Action (Actions tab → Run workflow) includes `paisapilot-<version>-macos.zip` next to the APK. GitHub builds it, so you don't need Flutter on your Mac.
+
+1. Download the zip from the release page, open it, and drag **PaisaPilot** into Applications.
+2. The app isn't notarized by Apple, so the first launch is blocked. Open System Settings → Privacy & Security, scroll down and click **Open Anyway**. Or run `xattr -dr com.apple.quarantine /Applications/PaisaPilot.app` once.
+3. Updates show up as the same in-app banner. Download the new zip and replace the old app. Your data is kept in `~/Library/Containers/com.tusharsapps.paisapilot`.
+
+To build it yourself on a Mac with Flutter installed:
+
+```bash
+flutter create . --org com.yourname --project-name paisapilot --platforms macos
+flutter pub get
+./tool/setup_macos.sh     # internet + file-picker permissions, app name, icon
+flutter run -d macos
+```
+
+The release scripts in `tool/` only build the APK. Use the GitHub Action to get both.
+
 ## Test scenarios
 
 ### A. Graduate repaying an ₹86L education loan
