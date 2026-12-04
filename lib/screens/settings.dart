@@ -14,6 +14,7 @@ import '../services/claude_service.dart';
 import '../services/local_llm_service.dart';
 import '../rules.dart';
 import '../widgets/common.dart';
+import '../widgets/tax_breakdown.dart';
 import '../widgets/update_banner.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -111,8 +112,37 @@ class SettingsScreen extends StatelessWidget {
                   p.emergencyFundAud = v;
                   s.save();
                 }),
-            KV('Estimated take-home',
+            KV('Estimated take-home after tax',
                 '${formatMoney(th.monthlyNet, 'AUD')}/mo · ${formatMoney(th.fortnightlyNet, 'AUD')}/fortnight'),
+            KV('Tax + Medicare taken out',
+                '${formatMoney((th.incomeTax + th.medicare) / 12, 'AUD')}/mo · ${formatMoney(th.incomeTax + th.medicare, 'AUD')}/yr'),
+            if (th.taxable > 0)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  icon: const Icon(Icons.calculate_outlined),
+                  label: const Text('See how this is worked out'),
+                  onPressed: () => showTaxBreakdown(context,
+                      annualGross: th.taxable,
+                      medicareExempt: p.tax.medicareExempt),
+                ),
+              ),
+            const Divider(height: 24),
+            NumField(
+                key: ValueKey('$k-payslip'),
+                label: 'Take-home from your payslip, per month (optional)',
+                prefix: 'A\$ ',
+                value: p.payslipMonthlyAud,
+                onChanged: (v) {
+                  p.payslipMonthlyAud = v < 0 ? 0.0 : v;
+                  s.save();
+                }),
+            Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 4),
+              child: Callout(s.usingPayslip
+                  ? 'Every screen now uses ${formatMoney(s.monthlyPay, 'AUD')}/month from your payslip. Set to 0 to go back to the estimate.'
+                  : 'Leave at 0 to use the estimate above. Once you get a payslip, type the net pay per month here so every screen uses your real number. Paid fortnightly? Net pay × 26 ÷ 12.'),
+            ),
             const SizedBox(height: 6),
             NumField(
                 key: ValueKey('$k-spend'),

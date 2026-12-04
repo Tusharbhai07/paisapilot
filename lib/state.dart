@@ -362,6 +362,29 @@ class AppState extends ChangeNotifier {
   /// Take-home right now (before a future salary start, only other income).
   TakeHome get takeHomeNow => _takeHome(salaryStarted);
 
+  /// True when the user typed their real take-home from a payslip.
+  bool get usingPayslip => p.payslipMonthlyAud > 0;
+
+  /// THE monthly take-home used on every screen: payslip amount if entered,
+  /// otherwise the after-tax estimate from salary.
+  double get monthlyPay => usingPayslip ? p.payslipMonthlyAud : takeHome.monthlyNet;
+
+  /// Same, but zero salary before a future start date.
+  double get monthlyPayNow =>
+      salaryStarted ? monthlyPay : takeHomeNow.monthlyNet;
+
+  /// AUD income actually recorded in [month] (Income category, AUD accounts).
+  double incomeRecorded(DateTime month) {
+    double r = 0;
+    for (final t in p.txns) {
+      if (t.date.year != month.year || t.date.month != month.month) continue;
+      if (t.amount <= 0 || t.category != 'Income') continue;
+      final acc = p.accountById(t.accountId);
+      if (acc != null && acc.currency == 'AUD') r += t.amount;
+    }
+    return r;
+  }
+
   /// Medicare levy the user would save per year by claiming the exemption.
   double get medicareSavingIfExempt =>
       p.tax.medicareExempt ? 0.0 : _takeHome(true).taxable * activeRules.medicareRate;
@@ -422,10 +445,10 @@ class AppState extends ChangeNotifier {
   }
 
   /// Surplus once salary is flowing (what plans are built on).
-  double get monthlySurplusAud => takeHome.monthlyNet - avgMonthlySpend;
+  double get monthlySurplusAud => monthlyPay - avgMonthlySpend;
 
   /// Surplus this month.
-  double get currentSurplusAud => takeHomeNow.monthlyNet - avgMonthlySpend;
+  double get currentSurplusAud => monthlyPayNow - avgMonthlySpend;
 
   /// Interest the loan will charge over the next 12 months on the current plan.
   double get loanInterestNext12 {
@@ -508,7 +531,7 @@ class AppState extends ChangeNotifier {
   /// Per-fortnight split of take-home pay.
   Map<String, double> get paydayPlan {
     const k = 12 / 26;
-    final pay = takeHome.monthlyNet * k;
+    final pay = monthlyPay * k;
     final living = avgMonthlySpend * k;
     final loan = p.loan.enabled ? p.loan.plannedMonthlyAud * k : 0.0;
     final home = p.home.enabled ? homePlan.monthlySaving / audInr * k : 0.0;
@@ -564,7 +587,7 @@ class AppState extends ChangeNotifier {
       ..writeln(
           'Gross salary: ${formatMoney(p.grossSalaryAud, 'AUD')} (includes super: ${p.salaryIncludesSuper})')
       ..writeln(
-          'Est. take-home: ${formatMoney(th.monthlyNet, 'AUD')}/month after AU tax and Medicare (FY rules in app)')
+          'Take-home used for all plans: ${formatMoney(monthlyPay, 'AUD')}/month (${usingPayslip ? 'from payslip' : 'estimated after AU tax and Medicare'}); app estimate ${formatMoney(th.monthlyNet, 'AUD')}/month')
       ..writeln(
           'Average monthly spending: ${formatMoney(avgMonthlySpend, 'AUD')}')
       ..writeln('Monthly surplus before goals: ${formatMoney(monthlySurplusAud, 'AUD')}')

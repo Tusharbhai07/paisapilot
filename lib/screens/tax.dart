@@ -5,6 +5,7 @@ import '../rules.dart';
 import '../main.dart' show ProfileMenu;
 import '../state.dart';
 import '../widgets/common.dart';
+import '../widgets/tax_breakdown.dart';
 
 class TaxScreen extends StatelessWidget {
   const TaxScreen({super.key});
@@ -53,7 +54,16 @@ class _AustraliaTabState extends State<_AustraliaTab> {
     final aud = (double v) => formatMoney(v, 'AUD');
     final fyLabel = 'FY $fy-${(fy + 1).toString().substring(2)}';
 
+    final fullYearPay = s.takeHome.taxable;
     return ListView(padding: const EdgeInsets.only(bottom: 32), children: [
+      SectionCard(
+        title: 'How your salary is taxed',
+        child: fullYearPay <= 0
+            ? const Text('Add your salary in Settings → Profile to see the breakdown.')
+            : TaxBreakdown(
+                annualGross: fullYearPay,
+                medicareExempt: t.medicareExempt),
+      ),
       SectionCard(
         title: 'Your residency for tax',
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -190,8 +200,12 @@ class _AustraliaTabState extends State<_AustraliaTab> {
         ),
       ),
       SectionCard(
-        title: 'Estimate for $fyLabel',
+        title: 'Refund estimate for $fyLabel',
         child: Column(children: [
+          Text(
+              'Whole financial year (1 July – 30 June): the tax you owe for the year compared with what employers take out of your pay.',
+              style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(height: 8),
           if (e.usesActual) ...[
             KV('Pay so far (actual)', aud(e.ytdIncome)),
             KV('Projected income, rest of year',
@@ -204,11 +218,11 @@ class _AustraliaTabState extends State<_AustraliaTab> {
           KV('Deductions', '-${aud(e.deductions)}'),
           KV('Taxable income', aud(e.taxable), bold: true),
           const Divider(),
-          KV('Tax on taxable income', aud(e.grossTax)),
+          KV('Tax on taxable income (year)', aud(e.grossTax)),
           if (e.lito > 0) KV('Low income tax offset', '-${aud(e.lito)}'),
           if (e.foreignTaxOffset > 0)
             KV('Foreign income tax offset', '-${aud(e.foreignTaxOffset)}'),
-          KV('Medicare levy', aud(e.medicare)),
+          KV('Medicare levy (year)', aud(e.medicare)),
           KV('Total tax for the year', aud(e.liability), bold: true),
           if (e.usesActual)
             KV('Tax withheld (actual ${aud(e.ytdWithheld)} + projected)',

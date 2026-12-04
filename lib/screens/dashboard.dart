@@ -7,7 +7,9 @@ import '../state.dart';
 import '../widgets/common.dart';
 import '../widgets/category_style.dart';
 import '../widgets/donut_chart.dart';
+import '../widgets/tax_breakdown.dart';
 import '../widgets/line_chart.dart';
+import '../widgets/pay_flow.dart';
 import '../widgets/txn_tile.dart';
 import 'transactions.dart' show openTxnEditor, importStatement;
 
@@ -19,7 +21,6 @@ class DashboardScreen extends StatelessWidget {
     final s = AppScope.of(context);
     final p = s.p;
     final th = s.takeHomeNow;
-    final steady = s.takeHome;
     final nextDeadlines = s.deadlines.take(2).toList();
     final (sentAud, gotInr, costInr) =
         s.remittanceStats(since: DateTime(DateTime.now().year - 1, DateTime.now().month, 1));
@@ -42,7 +43,11 @@ class DashboardScreen extends StatelessWidget {
 
     final spentNow = spend.values.fold(0.0, (a, b) => a + b);
     final sentNow = s.monthGoalTransfers(now);
-    final leftNow = th.monthlyNet - spentNow - sentNow;
+    // One take-home figure everywhere: payslip amount if set, else estimate.
+    final incomeNow = s.monthlyPayNow;
+    final usingPayslip = s.usingPayslip && s.salaryStarted;
+    final receivedNow = s.incomeRecorded(now);
+    final leftNow = incomeNow - spentNow - sentNow;
     final recent = [...p.txns]..sort((a, b) => b.date.compareTo(a.date));
     final segs = items.where((e) => e.$2 > 0).toList();
     final hour = now.hour;
@@ -68,7 +73,7 @@ class DashboardScreen extends StatelessWidget {
               if (context.mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                     content: Text(ok
-                        ? '1 AUD = ₹${s.audInr.toStringAsFixed(2)} · ${s.fxSource} · ${TimeOfDay.fromDateTime(s.fxUpdated ?? DateTime.now()).format(context)}'
+                        ? '1 AUD = ₹${s.audInr.toStringAsFixed(4)} · ${s.fxSource} · ${TimeOfDay.fromDateTime(s.fxUpdated ?? DateTime.now()).format(context)}'
                         : s.fxManual
                             ? 'Manual rate is on (Settings).'
                             : 'Could not reach rate API; using last saved rate.')));
@@ -87,7 +92,13 @@ class DashboardScreen extends StatelessWidget {
             // ---------------------------------------------------------- hero
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-              child: Container(
+              child: GestureDetector(
+                onTap: usingPayslip || th.taxable <= 0
+                    ? null
+                    : () => showTaxBreakdown(context,
+                        annualGross: th.taxable,
+                        medicareExempt: p.tax.medicareExempt),
+                child: Container(
                 padding: const EdgeInsets.all(20),
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(26),
@@ -110,8 +121,8 @@ class DashboardScreen extends StatelessWidget {
                   ClipRRect(
                     borderRadius: BorderRadius.circular(8),
                     child: LinearProgressIndicator(
-                      value: th.monthlyNet > 0
-                          ? ((spentNow + sentNow) / th.monthlyNet).clamp(0.0, 1.0)
+                      value: incomeNow > 0
+                          ? ((spentNow + sentNow) / incomeNow).clamp(0.0, 1.0)
                           : 0.0,
                       minHeight: 8,
                       backgroundColor: Colors.white24,
@@ -120,11 +131,26 @@ class DashboardScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 14),
                   Row(children: [
-                    _HeroStat('Take-home', aud(th.monthlyNet)),
+                    _HeroStat(usingPayslip ? 'Take-home/mo (payslip)' : 'Take-home/mo (est.)',
+                        aud(incomeNow)),
                     _HeroStat('Sent to India', aud(sentNow)),
                     _HeroStat('Left', aud(leftNow), warn: leftNow < 0),
                   ]),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Text(
+                        [
+                          if (usingPayslip)
+                            'From your payslip (Settings → Profile)'
+                          else if (th.taxable > 0)
+                            'Salary after tax · tap to see how · add payslip amount in Settings',
+                          if (receivedNow > 0)
+                            'Pay received so far this month: ${aud(receivedNow)}',
+                        ].join('\n'),
+                        style: const TextStyle(color: Colors.white70, fontSize: 11)),
+                  ),
                 ]),
+              ),
               ),
             ),
             // ------------------------------------------------- quick actions
@@ -150,6 +176,23 @@ class DashboardScreen extends StatelessWidget {
                     onTap: () => openTxnEditor(context, category: 'Income')),
               ]),
             ),
+            // ------------------------------------------- where pay goes
+            if (th.taxable > 0)
+              PayFlowCard(
+                monthName: monthNames[now.month - 1],
+                gross: th.taxable / 12,
+                tax: usingPayslip
+                    ? (th.taxable / 12 - incomeNow).clamp(0.0, double.infinity).toDouble()
+                    : (th.incomeTax + th.medicare) / 12,
+                taxLabel: usingPayslip
+                    ? 'Tax and deductions (payslip)'
+                    : 'Income tax + Medicare',
+                spend: spend,
+                sent: sentNow,
+                onTaxTap: () => showTaxBreakdown(context,
+                    annualGross: th.taxable,
+                    medicareExempt: p.tax.medicareExempt),
+              ),
             // ------------------------------------------- spending breakdown
             SectionCard(
               title: 'Spending this month',
@@ -194,7 +237,7 @@ class DashboardScreen extends StatelessWidget {
             // ------------------------------------------------- notices
             if (!s.salaryStarted && p.grossSalaryAud > 0)
               _Notice(
-                  'Salary starts in ${formatMonths(s.monthsUntilSalary)}. Then take-home becomes ${aud(steady.monthlyNet)}/month and your surplus ${aud(s.monthlySurplusAud)}. Goal plans already assume saving starts then.'),
+                  'Salary starts in ${formatMonths(s.monthsUntilSalary)}. Then take-home becomes ${aud(s.monthlyPay)}/month and your surplus ${aud(s.monthlySurplusAud)}. Goal plans already assume saving starts then.'),
             if (p.tax.auTempResident && !p.tax.medicareExempt && s.medicareSavingIfExempt > 0)
               _Notice(
                   'You may be able to skip the Medicare levy (about ${aud(s.medicareSavingIfExempt)}/year). See Tax → Australia.'),
@@ -212,7 +255,7 @@ class DashboardScreen extends StatelessWidget {
                             : 'in ${d.daysFrom(DateTime.now())} days'),
                 ]),
               ),
-            if (steady.monthlyNet > 0)
+            if (s.monthlyPay > 0)
               SectionCard(
                 title: 'Payday plan (each fortnight)',
                 child: Column(children: [

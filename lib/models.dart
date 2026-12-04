@@ -325,6 +325,7 @@ class Profile {
   DateTime? salaryStart; // null = already earning
   double otherMonthlyIncomeAud; // tutoring/casual work (gross, taxed via PAYG)
   double emergencyFundAud; // cash buffer held in Australia
+  double payslipMonthlyAud; // take-home from payslip per month; 0 = use estimate
   TaxProfile tax;
   Map<String, double> budgets; // category -> monthly AUD budget
   List<Account> accounts;
@@ -341,6 +342,7 @@ class Profile {
     this.salaryStart,
     this.otherMonthlyIncomeAud = 0,
     this.emergencyFundAud = 0,
+    this.payslipMonthlyAud = 0,
     TaxProfile? tax,
     Map<String, double>? budgets,
     List<Account>? accounts,
@@ -371,6 +373,7 @@ class Profile {
         'salaryStart': salaryStart?.toIso8601String(),
         'otherMonthlyIncomeAud': otherMonthlyIncomeAud,
         'emergencyFundAud': emergencyFundAud,
+        'payslipMonthlyAud': payslipMonthlyAud,
         'tax': tax.toJson(),
         'budgets': budgets,
         'accounts': accounts.map((a) => a.toJson()).toList(),
@@ -390,6 +393,7 @@ class Profile {
             : DateTime.tryParse('${j['salaryStart']}'),
         otherMonthlyIncomeAud: _d(j['otherMonthlyIncomeAud']),
         emergencyFundAud: _d(j['emergencyFundAud']),
+        payslipMonthlyAud: _d(j['payslipMonthlyAud']),
         tax: j['tax'] is Map
             ? TaxProfile.fromJson(Map<String, dynamic>.from(j['tax'] as Map))
             : TaxProfile(),

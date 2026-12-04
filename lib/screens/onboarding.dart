@@ -178,9 +178,12 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   value: _living,
                   onChanged: (v) => setState(() => _living = v)),
               if (_salary > 0)
-                KV('Take-home once salary is paid',
+                KV('Take-home after tax',
                     '${formatMoney(preview.monthlyNet, 'AUD')}/month',
                     bold: true),
+              if (_salary > 0)
+                KV('Tax + Medicare',
+                    '${formatMoney((preview.incomeTax + preview.medicare) / 12, 'AUD')}/month'),
             ]),
           ),
           if (_loan)
