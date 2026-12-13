@@ -6,18 +6,18 @@ A Flutter app for Indians earning in Australia who have money goals in India: pa
 
 | Tab | What it does |
 |---|---|
-| **Home** | Take-home pay now and once your salary starts (from your payslips once you add them), a payday prompt to upload the payslip, surplus, the next two tax deadlines, a payday plan (what to move each fortnight), the real cost of transfers to India, loan and home progress, and balances in both currencies |
+| **Home** | Take-home pay now and once your job starts (from your jobs in the Pay tab), surplus, the next two tax deadlines, a payday plan (what to move each fortnight), the real cost of transfers to India, loan and home progress, and balances in both currencies |
 | **Money** | Add transactions or import bank CSVs (CommBank, ANZ, NAB, Westpac, ING, Up, SBI, HDFC) with automatic categories and duplicate skipping. For a remittance, enter the ₹ received to record your real rate, and optionally the matching credit in NRE/NRO |
-| **Plan** | Loan: EMI for any timeline checked against your pay, what-you-actually-send simulation, lump sums, and a comparison table. Home: down payment or buy outright, stamp duty, NRE FD returns, NRI home loan, and saving that starts when your salary does. Together: full monthly budget, "loan first, then home" |
-| **Tax → Pay & super** | Every employer in one list, like the income statements in myGov: gross pay, tax withheld, take-home and super for the year, per job and in total, with a projection to 30 June. Upload many payslips at once; the AI reads them and the app flags duplicates, missing pays and figures that don't add up. Payday reminders, tax-free income, and super: fund balances and what each employer has paid against the 12% guarantee. See **Payslips, employers and super** below |
-| **Tax → Australia** | Uses your employers from Pay & super when you've added them. Otherwise, year-to-date gross pay and tax withheld copied from myGov or your payslips (all jobs), so the refund uses what has really been taken out and only projects the rest of the year. Also temporary-resident and Medicare-levy settings, the $1,000 standard deduction, LITO, part-year salary, an estimated PAYG refund for this FY and next, and a button to turn the refund into a loan lump sum. Includes myTax steps |
+| **Plan** | Loan: EMI for any timeline checked against your pay, what-you-actually-send simulation, lump sums, and a comparison table. Home: down payment or buy outright, stamp duty, NRE FD returns, NRI home loan, and saving that starts when your job does. Together: full monthly budget, "loan first, then home" |
+| **Pay** | The only place pay is entered. Every employer in one list, like the income statements in myGov: gross pay, tax withheld, take-home and super for the year, per job and in total, with a projection to 30 June. Upload many payslips at once; the AI reads them and the app flags duplicates, missing pays and figures that don't add up. Payday reminders, tax-free income, and super: fund balances and what each employer has paid against the 12% guarantee. See **Payslips, employers and super** below |
+| **Tax → Australia** | Pay and tax withheld so far from your jobs in the Pay tab (payslips or myGov figures), plus each job's usual pay for the paydays left, so the refund uses what has really been taken out. Also temporary-resident and Medicare-levy settings, the $1,000 standard deduction, LITO, an estimated PAYG refund for this FY and next, and a button to turn the refund into a loan lump sum. Includes myTax steps |
 | **Tax → India** | NRO/NRE interest, rent, TDS, education-loan interest, TRC/Form 10F. Compares old and new regimes for NRIs (no resident rebate), applies the India–Australia DTAA 15% cap where it is cheaper, estimates refund or tax due, and tells you whether ITR-2 is needed. Includes filing steps |
 | **Tax → Deadlines** | The next 12 months of ATO and Indian income-tax dates with countdowns, plus document checklists for each country |
 | **Advisor** | Groq's free API by default, your own self-hosted model, or Claude, given a snapshot of the active profile: income, spending, accounts, goals, tax estimates and remittance costs |
 
 Updates are built in. (Installed from Google Play, updates come from the Play Store instead; see [PLAY_STORE.md](PLAY_STORE.md).) The app checks your GitHub repository for a newer release and shows a banner with the release notes and a download button. It also downloads the latest `rules/tax_rules.json` on every launch, so new tax rates and deadlines reach both phones without a reinstall. See **Updates** below.
 
-Settings, profile switching and backups live under the avatar in the top-right corner. The first launch asks a few questions (goals, visa and Medicare, salary or start date, loan and home details) and builds your profile from the answers. You can also load the two example profiles instead.
+Settings, profile switching and backups live under the avatar in the top-right corner. The first launch asks a few questions (goals, visa and Medicare, living costs, loan and home details) and builds your profile from the answers. Pay is then added in the Pay tab: each employer, with its payslips, or the pay from an offer letter for a job that starts later. There is no salary field anywhere else. You can also load the two example profiles instead.
 
 Exchange rates are live: the app reads the current AUD→INR market rate from Coinbase's free rates API and refreshes it every 10 minutes while open (and when you tap the rate chip). If that's unreachable it falls back to the daily ECB rate (Frankfurter) or open.er-api.com. You can also set a manual rate.
 
@@ -92,13 +92,14 @@ The release scripts in `tool/` only build the APK. Use the GitHub Action to get 
 
 - Goal: Paying off an education loan.
 - Visa: Temporary visa, with "Medicare card / applied for PR" off.
-- Salary: 85,000, already being paid. Living costs: 2,600.
+- Living costs: 2,600.
 - Loan: 86,00,000 at 11.75%.
+- Then **Pay → Employers → Add**: fortnightly, a recent payday, and **From annual salary** 85,000 (or upload her payslips).
 
 **Check these**
 
 1. **Plan → Loan.** With the slider at 24 months, the EMI is about ₹4.04L (about A$6,300), shown in red as more than her whole take-home. The "Realistic pace" callout gives an affordable timeline. Set *Monthly payment* to what she will really send; A$3,000 clears the loan in about 5 years.
-2. **Tax → Australia.** Enter gross pay and tax withheld so far from myGov or the latest payslip. The Medicare exemption saves about A$1,700 a year. Turn the switch on and the FY 2026-27 refund appears. Tap "Plan this refund as a loan lump sum", then check Plan → Loan for months saved.
+2. **Tax → Australia.** Pay and tax withheld so far come from the Pay tab (upload payslips, or type the employer's year-to-date figures from myGov). The Medicare exemption saves about A$1,700 a year. Turn the switch on and the FY 2026-27 refund appears. Tap "Plan this refund as a loan lump sum", then check Plan → Loan for months saved.
 3. **Tax → India.** Put in a typical NRO savings interest figure and its TDS. Compare the regimes: with real loan interest the old regime often wins. Turn on TRC to see the DTAA effect.
 4. **Money.** Add an expense in the AU account: category *Remittance to India*, A$3,000, ₹ received, and "Also record in SBI NRE". Home then shows the transfer cost.
 5. **Home.** The payday plan shows the fortnightly split.
@@ -109,15 +110,14 @@ The release scripts in `tool/` only build the APK. Use the GitHub Action to get 
 
 - Goal: Buying a home in India.
 - Visa: Temporary visa.
-- Salary: enter it. Turn off "Already being paid" and set the start to 1 Feb 2027.
-- Other monthly income: your tutoring pay.
+- Then in **Pay**: add the new employer with **Job starts on** 1 Feb 2027, its first payday and **From annual salary**. Add tutoring as a second employer (monthly).
 - Home: 80,00,000.
 
 **Check these**
 
-1. **Home.** A callout gives take-home once the salary starts.
+1. **Home.** A callout gives take-home once the job starts.
 2. **Plan → Home.** The timeline notes that saving starts in Feb. Try 20% down versus buy outright, and 24 versus 36 months.
-3. **Tax → Australia.** Enter tutoring pay and tax withheld so far from myGov. For FY 2026-27, only about 5 months of salary counts, so expect a refund in July–Oct 2027. Switch to FY 2027-28 to see a normal full year.
+3. **Tax → Australia.** Upload the tutoring payslips (or its myGov figures). For FY 2026-27, only the paydays from February count, so expect a refund in July–Oct 2027. Switch to FY 2027-28 to see a normal full year.
 4. **Tax → India.** Enter expected NRE FD interest (exempt, so no tax) and any NRO interest. The app says whether ITR-2 is needed.
 5. **Tax → Deadlines.** Tick off documents as you collect them.
 
@@ -212,16 +212,16 @@ Android blocks plain `http://`, which is one more reason to use the https addres
 
 ## Payslips, employers and super
 
-**Tax → Pay & super** keeps one entry per employer, like the income statements in myGov: what each job has paid this financial year, the tax it withheld and the super it paid, plus totals and a projection to 30 June. Tax → Australia, the home screen and the advisor all use these figures once you add an employer.
+The **Pay** tab keeps one entry per employer, like the income statements in myGov: what each job has paid this financial year, the tax it withheld and the super it paid, plus totals and a projection to 30 June. It is the only place pay is entered: Home, Plan, Tax → Australia and the advisor all use these figures. A job that starts later (an accepted offer) gets a start date and its usual pay from the annual salary in the offer, until its first payslip.
 
-- **Upload payslips:** tap **Upload payslips** (also on the home screen) and pick as many files as you like at once: PDF, PNG, JPG, WEBP or TXT. The AI provider chosen in Settings only reads each payslip and returns its figures. The app then checks them itself:
+- **Upload payslips:** tap **Upload payslips** and pick as many files as you like at once: PDF, PNG, JPG, WEBP or TXT. The AI provider chosen in Settings only reads each payslip and returns its figures. The app then checks them itself:
   - **Duplicate:** the same pay date or pay period as a payslip you already have, or the same amounts within 3 days. Duplicates start unticked, so they aren't added twice.
   - **Missing pay:** a gap in the pay schedule, or year-to-date totals that grow by more than the payslips in between.
   - **Check:** a figure that doesn't appear in the file, tax higher than gross pay, or a pay date in the future.
   - You see every payslip before anything is saved and can correct any figure. **Type one in** adds a payslip by hand.
 - **Scans and photos** need Claude (Settings → AI advisor → Claude API). Groq and your own server read PDFs that contain text, which most payroll PDFs do. Remove the password from a protected PDF first.
 - **Pay frequency and payday** are set on each employer (weekly, fortnightly or monthly). The first upload guesses them from the payslips.
-- **Payday reminders:** at 6 pm on each payday, a notification asks for that day's payslip; tapping it opens Pay & super. They're scheduled on the device, so they arrive with the app closed. Turn them off per employer.
+- **Payday reminders:** at 6 pm on each payday, a notification asks for that day's payslip; tapping it opens the Pay tab. They're scheduled on the device, so they arrive with the app closed. Turn them off per employer.
 - **myGov cross-check:** type an employer's year-to-date figures from myGov (Employment → Income statements) into the employer. The app shows them beside your payslip totals and points out a difference.
 - **Tax-free income** (a scholarship stipend, say) counts towards money in hand but not taxable income. Tax-free allowances on a payslip are counted the same way.
 - **Super:** fund balances, the super each employer has paid compared with 12% of gross pay, and a warning when it looks short. From 1 July 2026 employers must pay super within 7 business days of each payday (Payday Super), so it should show up in your fund soon after payday.

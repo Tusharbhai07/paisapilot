@@ -235,11 +235,4 @@ void main() {
     expect(Categorizer.categorize('Rent payment Ray White', -2000), 'Rent');
   });
 
-  test('payslip take-home survives save/load and defaults to 0', () {
-    final p = Profile.loanStarter();
-    expect(p.payslipMonthlyAud, 0.0);
-    p.payslipMonthlyAud = 4873.33;
-    final back = Profile.fromJson(jsonDecode(jsonEncode(p.toJson())));
-    expect(back.payslipMonthlyAud, closeTo(4873.33, 0.001));
-  });
 }

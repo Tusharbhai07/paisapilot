@@ -113,11 +113,20 @@ class AppState extends ChangeNotifier {
             (k, v) => MapEntry(k, v.map((m) => m.toJson()).toList())),
       };
 
+  /// A saved profile; a salary typed in by an older version becomes an
+  /// employer in the Pay tab.
+  static Profile _profileFrom(Map<String, dynamic> j) {
+    final p = Profile.fromJson(j);
+    migrateLegacyPay(p, j);
+    return p;
+  }
+
   void importJson(String raw, {bool save = true}) {
     final j = jsonDecode(raw) as Map<String, dynamic>;
-    profiles = ((j['profiles'] ?? []) as List)
-        .map((e) => Profile.fromJson(Map<String, dynamic>.from(e as Map)))
-        .toList();
+    profiles = [
+      for (final e in (j['profiles'] ?? []) as List)
+        _profileFrom(Map<String, dynamic>.from(e as Map)),
+    ];
     activeId = '${j['activeId'] ?? ''}';
     onboarded = j['onboarded'] != false && profiles.isNotEmpty;
     if (profiles.isNotEmpty && !profiles.any((x) => x.id == activeId)) {
@@ -340,59 +349,47 @@ class AppState extends ChangeNotifier {
   }
 
   // -------------------------------------------------------------- analytics
-  bool get salaryStarted =>
-      p.salaryStart == null || !p.salaryStart!.isAfter(DateTime.now());
+  // ------------------------------------------------------------------- pay
+  // All pay comes from the jobs in the Pay tab (payslips, or the usual pay
+  // typed into an employer). Nothing else holds a salary.
+
+  /// Usual monthly pay of every current job, including one that starts
+  /// later: (gross, in hand). Plans are built on this.
+  (double, double) get employerMonthly => monthlyFromEmployers(p);
+
+  /// Same, only jobs that have started.
+  (double, double) get employerMonthlyNow =>
+      monthlyFromEmployers(p, now: DateTime.now());
+
+  /// THE monthly take-home used for plans.
+  double get monthlyPay => employerMonthly.$2;
+
+  /// Take-home right now (zero before the first job starts).
+  double get monthlyPayNow => employerMonthlyNow.$2;
+
+  /// Monthly pay before tax that goes with [monthlyPayNow].
+  double get monthlyGross => employerMonthlyNow.$1;
+
+  /// Taxable pay for a full year at the jobs' usual pay.
+  double get annualTaxedGross => yearlyTaxedGross(p);
+
+  bool get hasPay => monthlyPay > 0;
+
+  /// When pay starts, if no job has started yet.
+  DateTime? get payStartsOn => firstPayStart(p, DateTime.now());
+
+  bool get salaryStarted => payStartsOn == null;
 
   int get monthsUntilSalary {
-    if (salaryStarted) return 0;
+    final s = payStartsOn;
+    if (s == null) return 0;
     final now = DateTime.now();
-    final s = p.salaryStart!;
     final m = (s.year - now.year) * 12 + s.month - now.month;
     return m < 0 ? 0 : m;
   }
 
-  TakeHome _takeHome(bool withSalary) {
-    final base = (withSalary
-            ? (p.salaryIncludesSuper ? p.grossSalaryAud / superDivisor : p.grossSalaryAud)
-            : 0.0) +
-        p.otherMonthlyIncomeAud * 12;
-    return auTakeHome(base, medicareExempt: p.tax.medicareExempt);
-  }
-
-  /// Steady-state take-home once the salary is being paid (used for plans).
-  TakeHome get takeHome => _takeHome(true);
-
-  /// Take-home right now (before a future salary start, only other income).
-  TakeHome get takeHomeNow => _takeHome(salaryStarted);
-
-  /// True when take-home comes from real pay: the employers in Tax → Pay &
-  /// super (payslips or typed-in usual pay), or the amount typed in Settings.
-  bool get usingPayslip => usingEmployers || p.payslipMonthlyAud > 0;
-
-  /// THE monthly take-home used on every screen: the employers' usual pay if
-  /// known, else the payslip amount from Settings, else the after-tax
-  /// estimate from salary.
-  double get monthlyPay => usingEmployers
-      ? employerMonthly.$2
-      : (p.payslipMonthlyAud > 0 ? p.payslipMonthlyAud : takeHome.monthlyNet);
-
-  /// Same, but zero salary before a future start date.
-  double get monthlyPayNow => usingEmployers || salaryStarted
-      ? monthlyPay
-      : takeHomeNow.monthlyNet;
-
-  /// Monthly pay before tax that goes with [monthlyPay].
-  double get monthlyGross =>
-      usingEmployers ? employerMonthly.$1 : takeHomeNow.taxable / 12;
-
   // ---------------------------------------------------------- pay and super
   Timer? _reminderTimer;
-
-  /// Usual monthly pay from current jobs in Pay & super: (gross, in hand).
-  (double, double) get employerMonthly => monthlyFromEmployers(p);
-
-  /// True when the employers' pay sets take-home on every screen.
-  bool get usingEmployers => employerMonthly.$2 > 0;
 
   PayYear payYearFor([int? fy]) =>
       payYear(p, fy ?? fyStartYearFor(DateTime.now()), DateTime.now());
@@ -433,7 +430,7 @@ class AppState extends ChangeNotifier {
 
   /// Medicare levy the user would save per year by claiming the exemption.
   double get medicareSavingIfExempt =>
-      p.tax.medicareExempt ? 0.0 : _takeHome(true).taxable * activeRules.medicareRate;
+      p.tax.medicareExempt ? 0.0 : annualTaxedGross * activeRules.medicareRate;
 
   double accountBalance(Account a) => p.txns
       .where((t) => t.accountId == a.id)
@@ -520,7 +517,6 @@ class AppState extends ChangeNotifier {
   AuYearEstimate auEstimate([int? fyStartYear]) {
     final fy = fyStartYear ?? fyStartYearFor(DateTime.now());
     final t = p.tax;
-    final base = p.salaryIncludesSuper ? p.grossSalaryAud / superDivisor : p.grossSalaryAud;
     double foreignAud = 0, foreignTaxAud = 0;
     if (!t.auTempResident) {
       // Australian residents who are not temporary residents declare
@@ -530,46 +526,23 @@ class AppState extends ChangeNotifier {
               audInr;
       foreignTaxAud = indiaTax.$3.liability / audInr;
     }
-    // Employers in Pay & super: actual pay so far plus each job's usual pay
-    // for the paydays left. Replaces the salary-based estimate.
+    // Pay from the jobs in the Pay tab: actual pay so far (payslips or
+    // myGov) plus each job's usual pay for the paydays left in the year.
     final py = payYear(p, fy, DateTime.now());
-    if (py.hasData) {
-      return auYearEstimate(
-        fyStartYear: fy,
-        annualSalary: 0,
-        monthsWorkedInFy: 0,
-        otherTaxedIncome: 0,
-        otherUntaxedIncome: t.auBankInterestAud,
-        foreignIncomeAud: foreignAud,
-        foreignTaxPaidAud: foreignTaxAud,
-        workExpenses: t.workExpensesAud,
-        medicareExempt: t.medicareExempt,
-        ytdTaxedIncome: py.gross,
-        ytdWithheld: py.tax,
-        projectedTaxedIncome: py.projGross,
-        projectedWithheld: py.projTax,
-      );
-    }
-    // Use real payslip / myGov figures when they belong to this FY.
-    final useYtd = t.auYtdFy == fy && t.auYtdIncome > 0;
-    final asOf = t.auYtdAsOf ?? DateTime.now();
-    final salaryFrom = p.salaryStart != null && p.salaryStart!.isAfter(asOf)
-        ? p.salaryStart!
-        : asOf;
     return auYearEstimate(
       fyStartYear: fy,
-      annualSalary: base,
-      monthsWorkedInFy: monthsWorkedInFy(fy, p.salaryStart),
-      otherTaxedIncome: p.otherMonthlyIncomeAud * 12,
+      annualSalary: 0,
+      monthsWorkedInFy: 0,
+      otherTaxedIncome: 0,
       otherUntaxedIncome: t.auBankInterestAud,
       foreignIncomeAud: foreignAud,
       foreignTaxPaidAud: foreignTaxAud,
       workExpenses: t.workExpensesAud,
       medicareExempt: t.medicareExempt,
-      ytdTaxedIncome: useYtd ? t.auYtdIncome : null,
-      ytdWithheld: useYtd ? t.auYtdWithheld : null,
-      remainingSalaryMonths: base > 0 ? monthsLeftInFy(fy, salaryFrom) : 0.0,
-      remainingMonths: monthsLeftInFy(fy, asOf),
+      ytdTaxedIncome: py.gross,
+      ytdWithheld: py.tax,
+      projectedTaxedIncome: py.projGross,
+      projectedWithheld: py.projTax,
     );
   }
 
@@ -643,7 +616,9 @@ class AppState extends ChangeNotifier {
 
   /// Employers, tax-free income and super for the advisor snapshot.
   String _payContext() {
-    if (p.employers.isEmpty && p.superFunds.isEmpty) return '';
+    if (p.employers.isEmpty && p.superFunds.isEmpty) {
+      return 'No jobs added yet (pay is added in the Pay tab).\n';
+    }
     final b = StringBuffer();
     final py = payYearFor();
     String d(DateTime? x) =>
@@ -654,7 +629,7 @@ class AppState extends ChangeNotifier {
       for (final j in py.jobs) {
         final e = j.employer;
         b.writeln(
-            ' - ${e.name}${e.taxFree ? ' [tax-free income]' : ''}${e.active ? '' : ' [no longer working there]'}: paid ${e.frequency.label.toLowerCase()}; gross ${formatMoney(j.gross, 'AUD')}, tax withheld ${formatMoney(j.tax, 'AUD')}, super ${formatMoney(j.superPaid, 'AUD')}, in hand ${formatMoney(j.net, 'AUD')} (as of ${d(j.asOf)}, ${j.slips.length} payslips); usual pay ${formatMoney(j.usual.gross, 'AUD')} gross / ${formatMoney(j.usual.net, 'AUD')} in hand');
+            ' - ${e.name}${e.taxFree ? ' [tax-free income]' : ''}${e.active ? '' : ' [no longer working there]'}${e.startDate != null && e.startDate!.isAfter(DateTime.now()) ? ' [starts ${e.startDate!.toIso8601String().substring(0, 10)}]' : ''}: paid ${e.frequency.label.toLowerCase()}; gross ${formatMoney(j.gross, 'AUD')}, tax withheld ${formatMoney(j.tax, 'AUD')}, super ${formatMoney(j.superPaid, 'AUD')}, in hand ${formatMoney(j.net, 'AUD')} (as of ${d(j.asOf)}, ${j.slips.length} payslips); usual pay ${formatMoney(j.usual.gross, 'AUD')} gross / ${formatMoney(j.usual.net, 'AUD')} in hand');
       }
       b.writeln(
           ' Totals so far: taxable gross ${formatMoney(py.gross, 'AUD')}, tax withheld ${formatMoney(py.tax, 'AUD')}, tax-free income ${formatMoney(py.taxFreeIncome, 'AUD')}, employer super ${formatMoney(py.superPaid, 'AUD')}');
@@ -675,7 +650,6 @@ class AppState extends ChangeNotifier {
 
   /// Snapshot handed to the AI advisor as context.
   String advisorContext() {
-    final th = takeHome;
     final now = DateTime.now();
     final lastMonth = DateTime(now.year, now.month - 1, 1);
     final b = StringBuffer()
@@ -683,9 +657,7 @@ class AppState extends ChangeNotifier {
       ..writeln('Today: ${now.toIso8601String().substring(0, 10)}')
       ..writeln('FX: 1 AUD = ${audInr.toStringAsFixed(2)} INR ($fxSource)')
       ..writeln(
-          'Gross salary: ${formatMoney(p.grossSalaryAud, 'AUD')} (includes super: ${p.salaryIncludesSuper})')
-      ..writeln(
-          'Take-home used for all plans: ${formatMoney(monthlyPay, 'AUD')}/month (${usingPayslip ? 'from payslip' : 'estimated after AU tax and Medicare'}); app estimate ${formatMoney(th.monthlyNet, 'AUD')}/month')
+          'Take-home used for all plans: ${formatMoney(monthlyPay, 'AUD')}/month from the jobs below (${formatMoney(employerMonthly.$1, 'AUD')}/month gross); now ${formatMoney(monthlyPayNow, 'AUD')}/month${payStartsOn == null ? '' : ', first job starts ${payStartsOn!.toIso8601String().substring(0, 10)}'}')
       ..writeln(
           'Average monthly spending: ${formatMoney(avgMonthlySpend, 'AUD')}')
       ..write(_payContext())
@@ -707,7 +679,6 @@ class AppState extends ChangeNotifier {
     final au = auEstimate();
     final (_, _, ind) = indiaTax;
     b
-      ..writeln('Salary start: ${p.salaryStart == null ? 'already earning' : p.salaryStart!.toIso8601String().substring(0, 10)}; other work income ${formatMoney(p.otherMonthlyIncomeAud, 'AUD')}/month')
       ..writeln('AU residency: temporary resident=${t.auTempResident}, Medicare levy exempt=${t.medicareExempt}')
       ..writeln('AU FY ${au.fyStartYear}-${au.fyStartYear + 1} estimate: taxable ${formatMoney(au.taxable, 'AUD')}, liability ${formatMoney(au.liability, 'AUD')}, est. withheld ${formatMoney(au.withheld, 'AUD')}, refund ${formatMoney(au.refund, 'AUD')}')
       ..writeln('India (NRI): NRO interest ${formatMoney(t.nroInterestInr, 'INR')}, NRE interest ${formatMoney(t.nreInterestInr, 'INR')} (exempt), rent ${formatMoney(t.rentInr, 'INR')}, TDS ${formatMoney(t.tdsInr, 'INR')}, TRC filed=${t.hasTrc}')

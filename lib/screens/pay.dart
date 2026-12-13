@@ -2,6 +2,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../finance.dart';
+import '../main.dart' show ProfileMenu;
 import '../models.dart';
 import '../pay.dart';
 import '../rules.dart';
@@ -12,12 +13,16 @@ import '../widgets/common.dart';
 
 String _aud(double v) => formatMoney(v, 'AUD');
 
-/// Pay & super on its own screen (opened from Home and payday reminders).
+/// The Pay tab: jobs, payslips, tax-free income and super. Every pay, tax
+/// and super figure in the app comes from here.
 class PayScreen extends StatelessWidget {
   const PayScreen({super.key});
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Pay & super')),
+        appBar: AppBar(
+          title: const Text('Pay & super'),
+          actions: const [ProfileMenu(), SizedBox(width: 8)],
+        ),
         body: const PayView(),
       );
 }
@@ -877,6 +882,7 @@ class _EmployerEditorState extends State<EmployerEditor> {
       TextEditingController(text: widget.employer.superFund);
 
   Employer get e => widget.employer;
+  int _rev = 0; // refreshes the pay fields after an estimate
 
   @override
   void dispose() {
@@ -884,6 +890,61 @@ class _EmployerEditorState extends State<EmployerEditor> {
     _abn.dispose();
     _fund.dispose();
     super.dispose();
+  }
+
+  /// No payslip yet (e.g. a job that starts later): work out one pay from
+  /// the annual salary in the offer.
+  Future<void> _estimate() async {
+    final medicareExempt = AppScope.of(context).p.tax.medicareExempt;
+    final ctl = TextEditingController();
+    var withSuper = false;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: const Text('Pay from your salary'),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(
+              controller: ctl,
+              autofocus: true,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(
+                  labelText: 'Annual salary (gross)', prefixText: 'A\$ '),
+            ),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              value: withSuper,
+              onChanged: (v) => setD(() => withSuper = v ?? false),
+              title: const Text('Includes super ("package")'),
+            ),
+            const Text(
+                'Tax is estimated with the PAYG tables. Your first payslip replaces these numbers.',
+                style: TextStyle(fontSize: 12)),
+          ]),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Use')),
+          ],
+        ),
+      ),
+    );
+    final annual =
+        double.tryParse(ctl.text.replaceAll(RegExp(r'[^0-9.]'), '')) ?? 0.0;
+    if (ok != true || annual <= 0 || !mounted) return;
+    final u = estimatePerPay(annual, e.frequency,
+        includesSuper: withSuper, medicareExempt: medicareExempt);
+    setState(() {
+      e
+        ..grossPerPay = u.gross
+        ..taxPerPay = e.taxFree ? 0.0 : u.tax
+        ..netPerPay = e.taxFree ? u.gross : u.net
+        ..superPerPay = e.taxFree ? 0.0 : u.superAmt;
+      _rev++;
+    });
   }
 
   /// myGov figures belong to one financial year: starting a new year's
@@ -995,6 +1056,23 @@ class _EmployerEditorState extends State<EmployerEditor> {
         Text(
             'Any recent or upcoming payday. The others follow from how often you are paid.',
             style: small),
+        _DateTile(
+            label: 'Job starts on',
+            value: e.startDate,
+            onPick: (d) => setState(() => e.startDate = dateOnly(d))),
+        Row(children: [
+          Expanded(
+            child: Text(
+                e.startDate == null
+                    ? 'Only for a job that starts later (an accepted offer). Leave empty if you already work here.'
+                    : 'No pay is counted before this date.',
+                style: small),
+          ),
+          if (e.startDate != null)
+            TextButton(
+                onPressed: () => setState(() => e.startDate = null),
+                child: const Text('Already started')),
+        ]),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           value: e.remind,
@@ -1013,12 +1091,19 @@ class _EmployerEditorState extends State<EmployerEditor> {
               'Turn off when a job ends: its pay so far still counts, but no more pay is projected'),
         ),
         const Divider(height: 28),
-        Text('Usual pay (one pay)', style: heading),
+        Row(children: [
+          Expanded(child: Text('Usual pay (one pay)', style: heading)),
+          TextButton.icon(
+            icon: const Icon(Icons.calculate_outlined, size: 18),
+            label: const Text('From annual salary'),
+            onPressed: _estimate,
+          ),
+        ]),
         Text(
-            'Filled in from your latest payslips. Used for take-home on every screen and to project the rest of the year.',
+            'Filled in from your latest payslips. No payslip yet? Type the amounts or work them out from your annual salary. Used for take-home on every screen, your tax estimate and the rest of the year.',
             style: small),
         NumField(
-            key: const ValueKey('gross'),
+            key: ValueKey('gross$_rev'),
             label: e.taxFree ? 'Amount each payment' : 'Gross pay',
             prefix: 'A\$ ',
             decimals: 2,
@@ -1026,21 +1111,21 @@ class _EmployerEditorState extends State<EmployerEditor> {
             onChanged: (v) => e.grossPerPay = v),
         if (!e.taxFree) ...[
           NumField(
-              key: const ValueKey('tax'),
+              key: ValueKey('tax$_rev'),
               label: 'Tax withheld',
               prefix: 'A\$ ',
               decimals: 2,
               value: e.taxPerPay,
               onChanged: (v) => e.taxPerPay = v),
           NumField(
-              key: const ValueKey('net'),
+              key: ValueKey('net$_rev'),
               label: 'Net pay (in hand)',
               prefix: 'A\$ ',
               decimals: 2,
               value: e.netPerPay,
               onChanged: (v) => e.netPerPay = v),
           NumField(
-              key: const ValueKey('super'),
+              key: ValueKey('super$_rev'),
               label: 'Employer super',
               prefix: 'A\$ ',
               decimals: 2,

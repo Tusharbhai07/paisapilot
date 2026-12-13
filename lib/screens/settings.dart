@@ -14,7 +14,6 @@ import '../services/claude_service.dart';
 import '../services/local_llm_service.dart';
 import '../rules.dart';
 import '../widgets/common.dart';
-import '../widgets/tax_breakdown.dart';
 import '../widgets/update_banner.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -24,7 +23,6 @@ class SettingsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
     final p = s.p;
-    final th = s.takeHome;
     final k = s.activeId; // keys reset fields when the profile changes
 
     return Scaffold(
@@ -45,64 +43,10 @@ class SettingsScreen extends StatelessWidget {
                 s.save();
               },
             ),
+            const SizedBox(height: 10),
+            const Callout(
+                'Your pay, tax and super come from your jobs in the Pay tab: add each employer there, with its payslips.'),
             const SizedBox(height: 6),
-            NumField(
-                key: ValueKey('$k-salary'),
-                label: 'Annual salary (gross)',
-                prefix: 'A\$ ',
-                value: p.grossSalaryAud,
-                onChanged: (v) {
-                  p.grossSalaryAud = v;
-                  s.save();
-                }),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Salary figure includes super'),
-              subtitle: const Text('Turn on if your offer says "package" or "incl. super"'),
-              value: p.salaryIncludesSuper,
-              onChanged: (v) {
-                p.salaryIncludesSuper = v;
-                s.save();
-              },
-            ),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.event),
-              title: Text(p.salaryStart == null
-                  ? 'Salary already being paid'
-                  : 'Salary starts ${p.salaryStart!.day}/${p.salaryStart!.month}/${p.salaryStart!.year}'),
-              subtitle: const Text('Tap to set a future start date'),
-              trailing: p.salaryStart == null
-                  ? null
-                  : IconButton(
-                      tooltip: 'Already started',
-                      icon: const Icon(Icons.clear),
-                      onPressed: () {
-                        p.salaryStart = null;
-                        s.save();
-                      }),
-              onTap: () async {
-                final d = await showDatePicker(
-                  context: context,
-                  initialDate: p.salaryStart ?? DateTime.now(),
-                  firstDate: DateTime(2020),
-                  lastDate: DateTime(2100),
-                );
-                if (d != null) {
-                  p.salaryStart = d;
-                  s.save();
-                }
-              },
-            ),
-            NumField(
-                key: ValueKey('$k-other'),
-                label: 'Other monthly income (tutoring, casual; gross)',
-                prefix: 'A\$ ',
-                value: p.otherMonthlyIncomeAud,
-                onChanged: (v) {
-                  p.otherMonthlyIncomeAud = v;
-                  s.save();
-                }),
             NumField(
                 key: ValueKey('$k-emerg'),
                 label: 'Emergency fund held in Australia',
@@ -112,40 +56,6 @@ class SettingsScreen extends StatelessWidget {
                   p.emergencyFundAud = v;
                   s.save();
                 }),
-            KV('Estimated take-home after tax',
-                '${formatMoney(th.monthlyNet, 'AUD')}/mo · ${formatMoney(th.fortnightlyNet, 'AUD')}/fortnight'),
-            KV('Tax + Medicare taken out',
-                '${formatMoney((th.incomeTax + th.medicare) / 12, 'AUD')}/mo · ${formatMoney(th.incomeTax + th.medicare, 'AUD')}/yr'),
-            if (th.taxable > 0)
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  icon: const Icon(Icons.calculate_outlined),
-                  label: const Text('See how this is worked out'),
-                  onPressed: () => showTaxBreakdown(context,
-                      annualGross: th.taxable,
-                      medicareExempt: p.tax.medicareExempt),
-                ),
-              ),
-            const Divider(height: 24),
-            NumField(
-                key: ValueKey('$k-payslip'),
-                label: 'Take-home from your payslip, per month (optional)',
-                prefix: 'A\$ ',
-                value: p.payslipMonthlyAud,
-                onChanged: (v) {
-                  p.payslipMonthlyAud = v < 0 ? 0.0 : v;
-                  s.save();
-                }),
-            Padding(
-              padding: const EdgeInsets.only(top: 4, bottom: 4),
-              child: Callout(s.usingEmployers
-                  ? 'Every screen uses ${formatMoney(s.monthlyPay, 'AUD')}/month from your employers in Tax → Pay & super, so this field is not used.'
-                  : s.usingPayslip
-                  ? 'Every screen now uses ${formatMoney(s.monthlyPay, 'AUD')}/month from your payslip. Set to 0 to go back to the estimate.'
-                  : 'Leave at 0 to use the estimate above. Once you get a payslip, type the net pay per month here so every screen uses your real number. Paid fortnightly? Net pay × 26 ÷ 12.'),
-            ),
-            const SizedBox(height: 6),
             NumField(
                 key: ValueKey('$k-spend'),
                 label: 'Monthly living costs estimate (used until you add transactions)',

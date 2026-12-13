@@ -13,15 +13,22 @@ import 'state.dart';
 import 'theme.dart';
 import 'widgets/update_banner.dart';
 
-/// Lets a tapped payday reminder open Pay & super from anywhere.
+/// Lets a tapped payday reminder open the Pay tab from anywhere.
 final navigatorKey = GlobalKey<NavigatorState>();
 
-void openPayScreen() => navigatorKey.currentState
-    ?.push(MaterialPageRoute<void>(builder: (_) => const PayScreen()));
+/// The selected bottom tab.
+final shellTab = ValueNotifier<int>(0);
+const payTabIndex = 3;
+
+/// Shows the Pay tab (closing any screen opened on top of the tabs).
+void openPayTab() {
+  navigatorKey.currentState?.popUntil((r) => r.isFirst);
+  shellTab.value = payTabIndex;
+}
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  Reminders.onOpen = openPayScreen;
+  Reminders.onOpen = openPayTab;
   Reminders.init();
   final state = AppState();
   state.load();
@@ -83,13 +90,26 @@ class Shell extends StatefulWidget {
 }
 
 class _ShellState extends State<Shell> {
-  int _tab = 0;
   bool _launchChecked = false;
 
-  /// Opened by tapping a payday reminder: go straight to Pay & super.
+  @override
+  void initState() {
+    super.initState();
+    shellTab.addListener(_onTab);
+  }
+
+  @override
+  void dispose() {
+    shellTab.removeListener(_onTab);
+    super.dispose();
+  }
+
+  void _onTab() => setState(() {});
+
+  /// Opened by tapping a payday reminder: go straight to the Pay tab.
   Future<void> _checkLaunch() async {
     await Reminders.init();
-    if (Reminders.takeLaunch() && mounted) openPayScreen();
+    if (Reminders.takeLaunch() && mounted) openPayTab();
   }
 
   @override
@@ -107,6 +127,7 @@ class _ShellState extends State<Shell> {
       DashboardScreen(),
       TransactionsScreen(),
       PlanScreen(),
+      PayScreen(),
       TaxScreen(),
       AdvisorScreen(),
     ];
@@ -117,13 +138,13 @@ class _ShellState extends State<Shell> {
           child: MediaQuery.removePadding(
             context: context,
             removeTop: s.showUpdateBanner, // banner already sits below the status bar
-            child: IndexedStack(index: _tab, children: pages),
+            child: IndexedStack(index: shellTab.value, children: pages),
           ),
         ),
       ]),
       bottomNavigationBar: NavigationBar(
-        selectedIndex: _tab,
-        onDestinationSelected: (i) => setState(() => _tab = i),
+        selectedIndex: shellTab.value,
+        onDestinationSelected: (i) => shellTab.value = i,
         destinations: const [
           NavigationDestination(
               icon: Icon(Icons.dashboard_outlined),
@@ -137,6 +158,10 @@ class _ShellState extends State<Shell> {
               icon: Icon(Icons.flag_outlined),
               selectedIcon: Icon(Icons.flag),
               label: 'Plan'),
+          NavigationDestination(
+              icon: Icon(Icons.work_outline),
+              selectedIcon: Icon(Icons.work),
+              label: 'Pay'),
           NavigationDestination(
               icon: Icon(Icons.account_balance_outlined),
               selectedIcon: Icon(Icons.account_balance),

@@ -75,9 +75,17 @@ List<DateTime> paydaysFrom(
   return out;
 }
 
-/// Paydays of [e] on or after [from] and before [to]. Empty without a pay date.
-List<DateTime> paydaysBetween(Employer e, DateTime from, DateTime to) =>
-    paydaysFrom(e.payDate, e.frequency, from, to);
+/// Paydays of [e] on or after [from] and before [to], never before the job
+/// starts. Empty without a pay date.
+List<DateTime> paydaysBetween(Employer e, DateTime from, DateTime to) {
+  final start = e.startDate;
+  final f = start != null && start.isAfter(from) ? start : from;
+  return paydaysFrom(e.payDate, e.frequency, f, to);
+}
+
+/// False for a job that starts later (an accepted offer).
+bool hasStarted(Employer e, DateTime now) =>
+    e.startDate == null || !dateOnly(e.startDate!).isAfter(dateOnly(now));
 
 /// Next payday of [e] from today (today included).
 DateTime? nextPayday(Employer e, DateTime now) {
@@ -121,6 +129,40 @@ PerPay perPay(Employer e, List<Payslip> all) {
   if (e.taxFree) t = 0;
   if (n <= 0 && g > 0) n = g - t;
   return PerPay(g, t, n, s);
+}
+
+double _cents(double v) => (v * 100).round() / 100;
+
+/// One pay worked out from an annual salary, for a job with no payslip yet.
+/// [includesSuper]: the salary is a package that includes super.
+PerPay estimatePerPay(double annual, PayFrequency f,
+    {bool includesSuper = false, bool medicareExempt = false}) {
+  if (annual <= 0) return const PerPay(0, 0, 0, 0);
+  final base = includesSuper ? annual / superDivisor : annual;
+  final th = auTakeHome(base, medicareExempt: medicareExempt);
+  final n = f.perYear;
+  final gross = _cents(base / n);
+  final tax = _cents((th.incomeTax + th.medicare) / n);
+  return PerPay(gross, tax, _cents(gross - tax),
+      _cents(base * activeRules.superRate / n));
+}
+
+/// An employer for the example profiles, paid fortnightly, with its usual
+/// pay estimated from [annual]. Reminders off: it isn't a real job.
+Employer exampleEmployer(String name, double annual,
+    {DateTime? payDate, DateTime? startDate}) {
+  final u = estimatePerPay(annual, PayFrequency.fortnightly);
+  return Employer(
+    name: name,
+    frequency: PayFrequency.fortnightly,
+    payDate: payDate,
+    startDate: startDate,
+    remind: false,
+    grossPerPay: u.gross,
+    taxPerPay: u.tax,
+    netPerPay: u.net,
+    superPerPay: u.superAmt,
+  );
 }
 
 /// Copies the usual pay from [e]'s recent payslips (median of the last three,
@@ -251,9 +293,12 @@ EmployerYear employerYear(Employer e, List<Payslip> all, int fy, DateTime now) {
   final fyStart = DateTime(fy, 7, 1);
   final fyEnd = DateTime(fy + 1, 7, 1);
   final today = dateOnly(now);
-  final from = asOf != null
+  var from = asOf != null
       ? addDays(asOf, 1)
       : (today.isAfter(fyStart) ? today : fyStart);
+  if (e.startDate != null && e.startDate!.isAfter(from)) {
+    from = dateOnly(e.startDate!);
+  }
   double paysLeft = 0;
   if (e.active && from.isBefore(fyEnd)) {
     paysLeft = e.payDate != null
@@ -319,16 +364,96 @@ PayYear payYear(Profile p, int fy, DateTime now) =>
     PayYear(fy, [for (final e in p.employers) employerYear(e, p.payslips, fy, now)]);
 
 /// Usual monthly pay from current jobs: (gross, in hand). Tax-free income
-/// counts in both.
-(double, double) monthlyFromEmployers(Profile p) {
+/// counts in both. With [now], only jobs that have started by then.
+(double, double) monthlyFromEmployers(Profile p, {DateTime? now}) {
   double g = 0, n = 0;
   for (final e in p.employers) {
     if (!e.active) continue;
+    if (now != null && !hasStarted(e, now)) continue;
     final u = perPay(e, p.payslips);
     g += u.gross * e.frequency.perYear / 12;
     n += u.net * e.frequency.perYear / 12;
   }
   return (g, n);
+}
+
+/// Taxable pay for a full year at the usual pay of current jobs (all of
+/// them, including ones that start later).
+double yearlyTaxedGross(Profile p) {
+  double g = 0;
+  for (final e in p.employers) {
+    if (!e.active || e.taxFree) continue;
+    g += perPay(e, p.payslips).gross * e.frequency.perYear;
+  }
+  return g;
+}
+
+/// The first day of pay when no job has started yet (null once one has).
+DateTime? firstPayStart(Profile p, DateTime now) {
+  if (monthlyFromEmployers(p, now: now).$2 > 0) return null;
+  DateTime? first;
+  for (final e in p.employers) {
+    if (!e.active || hasStarted(e, now)) continue;
+    if (perPay(e, p.payslips).net <= 0) continue;
+    if (first == null || e.startDate!.isBefore(first)) first = e.startDate;
+  }
+  return first;
+}
+
+/// Older versions took pay as a typed-in annual salary (plus other monthly
+/// income and year-to-date figures). Turns those into employers once, so
+/// nothing is lost. [j] is the saved profile. Returns true if it added any.
+bool migrateLegacyPay(Profile p, Map<String, dynamic> j) {
+  if (p.employers.isNotEmpty) return false;
+  double d(dynamic v) => v is num ? v.toDouble() : 0.0;
+  final salary = d(j['grossSalaryAud']);
+  final other = d(j['otherMonthlyIncomeAud']);
+  if (salary <= 0 && other <= 0) return false;
+  final exempt = p.tax.medicareExempt;
+  if (salary > 0) {
+    const f = PayFrequency.fortnightly;
+    final u = estimatePerPay(salary, f,
+        includesSuper: j['salaryIncludesSuper'] == true, medicareExempt: exempt);
+    final payslip = d(j['payslipMonthlyAud']); // typed-in take-home per month
+    final net = payslip > 0 ? _cents(payslip * 12 / f.perYear) : u.net;
+    final start = DateTime.tryParse('${j['salaryStart']}');
+    final e = Employer(
+      name: 'My employer',
+      frequency: f,
+      startDate: start == null ? null : dateOnly(start),
+      grossPerPay: u.gross,
+      taxPerPay: payslip > 0 ? math.max(0.0, _cents(u.gross - net)) : u.tax,
+      netPerPay: net,
+      superPerPay: u.superAmt,
+    );
+    final t = j['tax'];
+    if (t is Map) {
+      final fy = t['auYtdFy'];
+      if (fy is num && fy.toInt() > 0 && d(t['auYtdIncome']) > 0) {
+        e
+          ..atoFy = fy.toInt()
+          ..atoGross = d(t['auYtdIncome'])
+          ..atoTax = d(t['auYtdWithheld'])
+          ..atoAsOf = DateTime.tryParse('${t['auYtdAsOf']}');
+      }
+    }
+    p.employers.add(e);
+  }
+  if (other > 0) {
+    // A second job is taxed without the tax-free threshold (about 17%).
+    final tax = salary > 0
+        ? _cents(other * 0.17)
+        : estimatePerPay(other * 12, PayFrequency.monthly, medicareExempt: exempt)
+            .tax;
+    p.employers.add(Employer(
+      name: 'Other work (tutoring, casual)',
+      frequency: PayFrequency.monthly,
+      grossPerPay: other,
+      taxPerPay: tax,
+      netPerPay: _cents(other - tax),
+    ));
+  }
+  return true;
 }
 
 /// Payslip totals of [e] up to [date] this FY: (gross, tax), or null.

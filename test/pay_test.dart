@@ -448,4 +448,68 @@ void main() {
     expect(e.withheld, closeTo(10000, 0.01));
     expect(e.refund, closeTo(4065, 0.01));
   });
+
+  group('Pay only from jobs', () {
+    test('a job that starts later: no pay before its start date', () {
+      final e = acme()
+        ..startDate = DateTime(2027, 2, 1)
+        ..payDate = DateTime(2027, 2, 12)
+        ..grossPerPay = 3000
+        ..taxPerPay = 600
+        ..netPerPay = 2400;
+      expect(hasStarted(e, now), isFalse);
+      expect(nextPayday(e, now), isNull); // more than 40 days away
+      expect(paydaysBetween(e, now, DateTime(2027, 3, 1)),
+          [DateTime(2027, 2, 12), DateTime(2027, 2, 26)]);
+      final p = Profile(name: 'Me', employers: [e]);
+      expect(monthlyFromEmployers(p).$2, closeTo(2400 * 26 / 12, 0.01));
+      expect(monthlyFromEmployers(p, now: now).$2, 0);
+      expect(firstPayStart(p, now), DateTime(2027, 2, 1));
+      // 12 Feb to 18 Jun, every second Friday: 10 pays left this year.
+      expect(employerYear(e, const [], 2026, now).paysLeft, 10);
+      expect(firstPayStart(p, DateTime(2027, 2, 2)), isNull);
+    });
+    test('pay estimated from an annual salary', () {
+      final u = estimatePerPay(85000, PayFrequency.fortnightly);
+      expect(u.gross, closeTo(85000 / 26, 0.01));
+      // 16,020 tax + 1,700 Medicare a year (FY 2026-27 rules).
+      expect(u.tax * 26, closeTo(17720, 1));
+      expect(u.net, closeTo(u.gross - u.tax, 0.001));
+      expect(u.superAmt, closeTo(85000 * 0.12 / 26, 0.01));
+      final pkg = estimatePerPay(95200, PayFrequency.monthly, includesSuper: true);
+      expect(pkg.gross, closeTo(85000 / 12, 0.01));
+    });
+    test('a salary typed into an older version becomes an employer', () {
+      final raw = {
+        'name': 'Old',
+        'grossSalaryAud': 85000,
+        'salaryStart': '2027-02-01T00:00:00.000',
+        'otherMonthlyIncomeAud': 400,
+        'payslipMonthlyAud': 5000,
+        'tax': {'auYtdFy': 2026, 'auYtdIncome': 20000, 'auYtdWithheld': 4000},
+      };
+      final p = Profile.fromJson(raw);
+      expect(migrateLegacyPay(p, raw), isTrue);
+      expect(p.employers, hasLength(2));
+      final main = p.employers.first;
+      expect(main.startDate, DateTime(2027, 2, 1));
+      expect(main.netPerPay, closeTo(5000 * 12 / 26, 0.01));
+      expect(main.atoGross, 20000);
+      expect(main.atoFy, 2026);
+      expect(p.employers.last.grossPerPay, 400);
+      expect(p.employers.last.frequency, PayFrequency.monthly);
+      // Only once: it now has employers.
+      expect(migrateLegacyPay(p, raw), isFalse);
+      // Nothing to move.
+      expect(migrateLegacyPay(Profile(name: 'New'), {'name': 'New'}), isFalse);
+    });
+    test('example profiles have jobs, without reminders', () {
+      final a = Profile.loanStarter();
+      expect(a.employers.single.remind, isFalse);
+      expect(monthlyFromEmployers(a).$1, closeTo(85000 / 12, 1));
+      final b = Profile.homeStarter();
+      expect(b.employers.single.startDate, DateTime(2027, 2, 1));
+      expect(yearlyTaxedGross(b), closeTo(75000, 1));
+    });
+  });
 }

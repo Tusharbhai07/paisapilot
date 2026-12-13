@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../finance.dart';
 import '../models.dart';
 import '../state.dart';
 import '../widgets/common.dart';
@@ -18,10 +17,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   bool _home = false;
   bool _tempVisa = true;
   bool _medicareCard = false;
-  bool _working = true;
-  DateTime _start = DateTime(DateTime.now().year, DateTime.now().month + 2, 1);
-  double _salary = 0;
-  double _other = 0;
   double _living = 2600;
   double _loanBalance = 8600000;
   double _loanRate = 11.75;
@@ -47,10 +42,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     ];
     final p = Profile(
       name: _name.text.trim().isEmpty ? 'Me' : _name.text.trim(),
-      grossSalaryAud: _salary,
       monthlyExpenseEstimateAud: _living,
-      salaryStart: _working ? null : _start,
-      otherMonthlyIncomeAud: _other,
       accounts: accounts,
       loan: LoanGoal(
           enabled: _loan, balanceInr: _loanBalance, annualRate: _loanRate / 100),
@@ -68,8 +60,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
     final t = Theme.of(context);
-    final preview = auTakeHome(_salary + _other * 12,
-        medicareExempt: _tempVisa && !_medicareCard);
 
     return Scaffold(
       body: SafeArea(
@@ -139,51 +129,16 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             ]),
           ),
           SectionCard(
-            title: 'Income',
+            title: 'Living costs',
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              NumField(
-                  label: 'Annual salary (gross, excl. super)',
-                  prefix: 'A\$ ',
-                  value: _salary,
-                  onChanged: (v) => setState(() => _salary = v)),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Already being paid this salary'),
-                value: _working,
-                onChanged: (v) => setState(() => _working = v),
-              ),
-              if (!_working)
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.event),
-                  label: Text(
-                      'Salary starts ${_start.day}/${_start.month}/${_start.year}'),
-                  onPressed: () async {
-                    final d = await showDatePicker(
-                      context: context,
-                      initialDate: _start,
-                      firstDate: DateTime.now(),
-                      lastDate: DateTime(2100),
-                    );
-                    if (d != null) setState(() => _start = d);
-                  },
-                ),
-              NumField(
-                  label: 'Other monthly income (tutoring, casual work)',
-                  prefix: 'A\$ ',
-                  value: _other,
-                  onChanged: (v) => setState(() => _other = v)),
               NumField(
                   label: 'Monthly living costs (rent, food, transport…)',
                   prefix: 'A\$ ',
                   value: _living,
                   onChanged: (v) => setState(() => _living = v)),
-              if (_salary > 0)
-                KV('Take-home after tax',
-                    '${formatMoney(preview.monthlyNet, 'AUD')}/month',
-                    bold: true),
-              if (_salary > 0)
-                KV('Tax + Medicare',
-                    '${formatMoney((preview.incomeTax + preview.medicare) / 12, 'AUD')}/month'),
+              const SizedBox(height: 8),
+              const Callout(
+                  'Your pay comes from your jobs: after setup, open the Pay tab and add each employer with its payslips (or the pay from your offer letter, for a job that starts later). Every pay, tax and super figure in the app comes from there.'),
             ]),
           ),
           if (_loan)

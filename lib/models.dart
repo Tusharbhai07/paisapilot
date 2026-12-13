@@ -1,5 +1,7 @@
 // Data models with JSON (de)serialisation.
 
+import 'pay.dart' show exampleEmployer;
+
 String newId() =>
     DateTime.now().microsecondsSinceEpoch.toRadixString(36) +
     (DateTime.now().hashCode & 0xffff).toRadixString(36);
@@ -240,11 +242,6 @@ class TaxProfile {
   bool medicareExempt; // holds a Medicare Entitlement Statement (no Medicare)
   double workExpensesAud; // actual work-related expenses for the year
   double auBankInterestAud; // interest from Australian accounts
-  // Actual figures from payslips / myGov income statement (this FY so far)
-  double auYtdIncome; // gross taxable pay to date, all employers
-  double auYtdWithheld; // PAYG tax withheld to date, all employers
-  DateTime? auYtdAsOf;
-  int auYtdFy; // FY start year the figures belong to
   // India (non-resident)
   double nroInterestInr;
   double nreInterestInr; // exempt in India
@@ -260,10 +257,6 @@ class TaxProfile {
     this.medicareExempt = false,
     this.workExpensesAud = 0,
     this.auBankInterestAud = 0,
-    this.auYtdIncome = 0,
-    this.auYtdWithheld = 0,
-    this.auYtdAsOf,
-    this.auYtdFy = 0,
     this.nroInterestInr = 0,
     this.nreInterestInr = 0,
     this.rentInr = 0,
@@ -279,10 +272,6 @@ class TaxProfile {
         'medicareExempt': medicareExempt,
         'workExpensesAud': workExpensesAud,
         'auBankInterestAud': auBankInterestAud,
-        'auYtdIncome': auYtdIncome,
-        'auYtdWithheld': auYtdWithheld,
-        'auYtdAsOf': auYtdAsOf?.toIso8601String(),
-        'auYtdFy': auYtdFy,
         'nroInterestInr': nroInterestInr,
         'nreInterestInr': nreInterestInr,
         'rentInr': rentInr,
@@ -298,12 +287,6 @@ class TaxProfile {
         medicareExempt: j['medicareExempt'] == true,
         workExpensesAud: _d(j['workExpensesAud']),
         auBankInterestAud: _d(j['auBankInterestAud']),
-        auYtdIncome: _d(j['auYtdIncome']),
-        auYtdWithheld: _d(j['auYtdWithheld']),
-        auYtdAsOf: j['auYtdAsOf'] == null
-            ? null
-            : DateTime.tryParse('${j['auYtdAsOf']}'),
-        auYtdFy: _i(j['auYtdFy']),
         nroInterestInr: _d(j['nroInterestInr']),
         nreInterestInr: _d(j['nreInterestInr']),
         rentInr: _d(j['rentInr']),
@@ -342,6 +325,7 @@ class Employer {
   String abn; // optional; matches payslips and the ATO income statement
   PayFrequency frequency;
   DateTime? payDate; // any known payday; the others follow from [frequency]
+  DateTime? startDate; // first day of a job that starts later; null = started
   bool remind; // reminder to upload the payslip on payday
   bool active; // false = no longer working here (history is kept)
   bool taxFree; // e.g. a scholarship stipend: no tax, not taxable income
@@ -364,6 +348,7 @@ class Employer {
     this.abn = '',
     this.frequency = PayFrequency.fortnightly,
     this.payDate,
+    this.startDate,
     this.remind = true,
     this.active = true,
     this.taxFree = false,
@@ -385,6 +370,7 @@ class Employer {
         'abn': abn,
         'frequency': frequency.name,
         'payDate': payDate?.toIso8601String(),
+        'startDate': startDate?.toIso8601String(),
         'remind': remind,
         'active': active,
         'taxFree': taxFree,
@@ -408,6 +394,8 @@ class Employer {
             (f) => f.name == j['frequency'],
             orElse: () => PayFrequency.fortnightly),
         payDate: j['payDate'] == null ? null : DateTime.tryParse('${j['payDate']}'),
+        startDate:
+            j['startDate'] == null ? null : DateTime.tryParse('${j['startDate']}'),
         remind: j['remind'] != false,
         active: j['active'] != false,
         taxFree: j['taxFree'] == true,
@@ -533,13 +521,8 @@ class SuperFund {
 class Profile {
   String id;
   String name;
-  double grossSalaryAud;
-  bool salaryIncludesSuper;
   double monthlyExpenseEstimateAud; // used until real transactions exist
-  DateTime? salaryStart; // null = already earning
-  double otherMonthlyIncomeAud; // tutoring/casual work (gross, taxed via PAYG)
   double emergencyFundAud; // cash buffer held in Australia
-  double payslipMonthlyAud; // take-home from payslip per month; 0 = use estimate
   TaxProfile tax;
   Map<String, double> budgets; // category -> monthly AUD budget
   List<Account> accounts;
@@ -553,13 +536,8 @@ class Profile {
   Profile({
     String? id,
     required this.name,
-    this.grossSalaryAud = 0,
-    this.salaryIncludesSuper = false,
     this.monthlyExpenseEstimateAud = 2800,
-    this.salaryStart,
-    this.otherMonthlyIncomeAud = 0,
     this.emergencyFundAud = 0,
-    this.payslipMonthlyAud = 0,
     TaxProfile? tax,
     Map<String, double>? budgets,
     List<Account>? accounts,
@@ -597,13 +575,8 @@ class Profile {
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
-        'grossSalaryAud': grossSalaryAud,
-        'salaryIncludesSuper': salaryIncludesSuper,
         'monthlyExpenseEstimateAud': monthlyExpenseEstimateAud,
-        'salaryStart': salaryStart?.toIso8601String(),
-        'otherMonthlyIncomeAud': otherMonthlyIncomeAud,
         'emergencyFundAud': emergencyFundAud,
-        'payslipMonthlyAud': payslipMonthlyAud,
         'tax': tax.toJson(),
         'budgets': budgets,
         'accounts': accounts.map((a) => a.toJson()).toList(),
@@ -618,15 +591,8 @@ class Profile {
   factory Profile.fromJson(Map<String, dynamic> j) => Profile(
         id: j['id'] as String?,
         name: (j['name'] ?? 'Me') as String,
-        grossSalaryAud: _d(j['grossSalaryAud']),
-        salaryIncludesSuper: j['salaryIncludesSuper'] == true,
         monthlyExpenseEstimateAud: _d(j['monthlyExpenseEstimateAud'], 2800),
-        salaryStart: j['salaryStart'] == null
-            ? null
-            : DateTime.tryParse('${j['salaryStart']}'),
-        otherMonthlyIncomeAud: _d(j['otherMonthlyIncomeAud']),
         emergencyFundAud: _d(j['emergencyFundAud']),
-        payslipMonthlyAud: _d(j['payslipMonthlyAud']),
         tax: j['tax'] is Map
             ? TaxProfile.fromJson(Map<String, dynamic>.from(j['tax'] as Map))
             : TaxProfile(),
@@ -670,7 +636,9 @@ class Profile {
         openingBalance: -8600000);
     return Profile(
       name: 'Loan payoff',
-      grossSalaryAud: 85000,
+      employers: [
+        exampleEmployer('Example employer', 85000, payDate: DateTime(2026, 12, 11)),
+      ],
       monthlyExpenseEstimateAud: 2600,
       tax: TaxProfile(eduLoanInterestInr: 8600000 * 0.1175 * 0.9),
       accounts: [au, nre, nro, loanAcc],
@@ -683,9 +651,11 @@ class Profile {
   factory Profile.homeStarter() {
     return Profile(
       name: 'Tushar',
-      grossSalaryAud: 0,
+      employers: [
+        exampleEmployer('New job (starts Feb)', 75000,
+            payDate: DateTime(2027, 2, 12), startDate: DateTime(2027, 2, 1)),
+      ],
       monthlyExpenseEstimateAud: 2400,
-      salaryStart: DateTime(2027, 2, 1),
       accounts: [
         Account(name: 'Everyday (AU)', kind: AccountKind.auBank, currency: 'AUD'),
         Account(name: 'SBI NRE', kind: AccountKind.nre, currency: 'INR'),

@@ -459,7 +459,8 @@ class _CombinedTab extends StatelessWidget {
     final s = AppScope.of(context);
     final p = s.p;
     final cs = Theme.of(context).colorScheme;
-    final th = s.takeHome;
+    final gross = s.annualTaxedGross;
+    final th = auTakeHome(gross, medicareExempt: p.tax.medicareExempt);
     final spend = s.avgMonthlySpend;
     final loanAud = p.loan.enabled ? p.loan.plannedMonthlyAud : 0.0;
     final homeAud = p.home.enabled ? s.homePlan.monthlySaving / s.audInr : 0.0;
@@ -470,16 +471,14 @@ class _CombinedTab extends StatelessWidget {
     return ListView(padding: const EdgeInsets.only(bottom: 32), children: [
       SectionCard(
         title: 'Your pay after tax',
-        child: th.taxable <= 0
-            ? const Text('Add your salary in Settings → Profile.')
+        child: gross <= 0
+            ? const Text('Add your job in the Pay tab: employer and pay (or a payslip).')
             : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 TaxBreakdown(
-                    annualGross: th.taxable, medicareExempt: p.tax.medicareExempt),
-                if (s.usingPayslip) ...[
-                  const SizedBox(height: 10),
-                  Callout(
-                      'Your plans use your payslip amount, ${formatMoney(pay, 'AUD')}/month, not this estimate. Change it in Settings → Profile.'),
-                ],
+                    annualGross: gross, medicareExempt: p.tax.medicareExempt),
+                const SizedBox(height: 10),
+                Callout(
+                    'Your plans use the usual take-home from your jobs in the Pay tab: ${formatMoney(pay, 'AUD')}/month.'),
               ]),
       ),
       SectionCard(
@@ -490,7 +489,7 @@ class _CombinedTab extends StatelessWidget {
             child: Text('All amounts per month',
                 style: Theme.of(context).textTheme.bodySmall),
           ),
-          KV(s.usingPayslip ? 'Take-home (from payslip)' : 'Take-home after tax (est.)',
+          KV('Take-home (from your jobs)',
               '${formatMoney(pay, 'AUD')}/mo', bold: true),
           const Divider(),
           KV('Living costs', '-${formatMoney(spend, 'AUD')}/mo'),
@@ -534,7 +533,7 @@ class _CombinedTab extends StatelessWidget {
         title: 'Tax notes (Australia ${fyLabel()})',
         child: Column(children: [
           KV('Effective rate (tax + Medicare ÷ gross)',
-              p.grossSalaryAud > 0
+              gross > 0
                   ? '${((th.incomeTax + th.medicare) / th.taxable * 100).toStringAsFixed(1)}%'
                   : '-'),
           const SizedBox(height: 8),
