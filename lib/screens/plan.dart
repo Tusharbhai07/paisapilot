@@ -4,6 +4,7 @@ import '../finance.dart';
 import '../main.dart' show ProfileMenu;
 import '../state.dart';
 import '../widgets/common.dart';
+import '../widgets/tax_breakdown.dart';
 import '../widgets/line_chart.dart';
 
 class PlanScreen extends StatelessWidget {
@@ -129,14 +130,14 @@ class _LoanTab extends StatelessWidget {
             Stat('Total interest',
                 formatMoney(targetRun.totalInterest, 'INR', compact: true)),
             Stat('Of take-home',
-                s.takeHome.monthlyNet > 0
-                    ? '${(targetAud / s.takeHome.monthlyNet * 100).round()}%'
+                s.monthlyPay > 0
+                    ? '${(targetAud / s.monthlyPay * 100).round()}%'
                     : '-'),
           ]),
           const SizedBox(height: 12),
-          if (targetAud > s.takeHome.monthlyNet && s.takeHome.monthlyNet > 0)
+          if (targetAud > s.monthlyPay && s.monthlyPay > 0)
             Callout(
-                'This EMI is more than the entire take-home pay (${formatMoney(s.takeHome.monthlyNet, 'AUD')}). Not possible on salary alone.',
+                'This EMI is more than the entire take-home pay (${formatMoney(s.monthlyPay, 'AUD')}). Not possible on salary alone.',
                 warning: true)
           else if (targetAud > surplus)
             Callout(
@@ -462,23 +463,41 @@ class _CombinedTab extends StatelessWidget {
     final spend = s.avgMonthlySpend;
     final loanAud = p.loan.enabled ? p.loan.plannedMonthlyAud : 0.0;
     final homeAud = p.home.enabled ? s.homePlan.monthlySaving / s.audInr : 0.0;
-    final left = th.monthlyNet - spend - loanAud - homeAud;
+    final pay = s.monthlyPay;
+    final left = pay - spend - loanAud - homeAud;
     final emergencyTarget = spend * 3;
 
     return ListView(padding: const EdgeInsets.only(bottom: 32), children: [
       SectionCard(
+        title: 'Your pay after tax',
+        child: th.taxable <= 0
+            ? const Text('Add your salary in Settings → Profile.')
+            : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                TaxBreakdown(
+                    annualGross: th.taxable, medicareExempt: p.tax.medicareExempt),
+                if (s.usingPayslip) ...[
+                  const SizedBox(height: 10),
+                  Callout(
+                      'Your plans use your payslip amount, ${formatMoney(pay, 'AUD')}/month, not this estimate. Change it in Settings → Profile.'),
+                ],
+              ]),
+      ),
+      SectionCard(
         title: 'Monthly budget with all goals',
         child: Column(children: [
-          KV('Gross salary', '${formatMoney(p.grossSalaryAud, 'AUD')}/yr'),
-          KV('Income tax', '-${formatMoney(th.incomeTax / 12, 'AUD')}'),
-          KV('Medicare levy', '-${formatMoney(th.medicare / 12, 'AUD')}'),
-          KV('Take-home', formatMoney(th.monthlyNet, 'AUD'), bold: true),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Text('All amounts per month',
+                style: Theme.of(context).textTheme.bodySmall),
+          ),
+          KV(s.usingPayslip ? 'Take-home (from payslip)' : 'Take-home after tax (est.)',
+              '${formatMoney(pay, 'AUD')}/mo', bold: true),
           const Divider(),
-          KV('Living costs', '-${formatMoney(spend, 'AUD')}'),
-          if (p.loan.enabled) KV('Loan payment', '-${formatMoney(loanAud, 'AUD')}'),
-          if (p.home.enabled) KV('Home fund', '-${formatMoney(homeAud, 'AUD')}'),
+          KV('Living costs', '-${formatMoney(spend, 'AUD')}/mo'),
+          if (p.loan.enabled) KV('Loan payment', '-${formatMoney(loanAud, 'AUD')}/mo'),
+          if (p.home.enabled) KV('Home fund', '-${formatMoney(homeAud, 'AUD')}/mo'),
           const Divider(),
-          KV('Left over', formatMoney(left, 'AUD'), bold: true),
+          KV('Left over', '${formatMoney(left, 'AUD')}/mo', bold: true),
           const SizedBox(height: 12),
           if (left < 0)
             Callout(
@@ -514,7 +533,7 @@ class _CombinedTab extends StatelessWidget {
       SectionCard(
         title: 'Tax notes (Australia ${fyLabel()})',
         child: Column(children: [
-          KV('Effective tax + Medicare',
+          KV('Effective rate (tax + Medicare ÷ gross)',
               p.grossSalaryAud > 0
                   ? '${((th.incomeTax + th.medicare) / th.taxable * 100).toStringAsFixed(1)}%'
                   : '-'),
@@ -539,3 +558,4 @@ class _CombinedTab extends StatelessWidget {
     return 'FY $y-${(y + 1).toString().substring(2)}';
   }
 }
+

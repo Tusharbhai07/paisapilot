@@ -51,6 +51,20 @@ double auGrossTax(double taxable, int fyStartYear) {
   return tax;
 }
 
+/// One tax band's share of the bill: (from, to, rate, income in band, tax).
+typedef TaxBand = (double, double, double, double, double);
+
+/// How [taxable] is split across the brackets for the FY starting [fy].
+List<TaxBand> auBandBreakdown(double taxable, int fy) {
+  final out = <TaxBand>[];
+  for (final b in auBrackets(fy)) {
+    if (taxable <= b.from) break;
+    final inBand = math.min(taxable, b.to) - b.from;
+    out.add((b.from, b.to, b.rate, inBand, inBand * b.rate));
+  }
+  return out;
+}
+
 /// Low income tax offset.
 double auLito(double taxable) {
   final r = activeRules;

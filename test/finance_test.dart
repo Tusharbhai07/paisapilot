@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:paisapilot/finance.dart';
+import 'package:paisapilot/models.dart';
 import 'package:paisapilot/rules.dart';
 import 'package:paisapilot/services/update_service.dart';
 import 'package:paisapilot/services/categorizer.dart';
@@ -15,6 +16,12 @@ void main() {
       expect(t.incomeTax, closeTo(16020, 0.01));
       expect(t.medicare, closeTo(1700, 0.01));
       expect(t.monthlyNet, closeTo(5606.67, 0.01));
+    });
+    test('70k: A\$11,520 a year = A\$960 a month', () {
+      final t = auTakeHome(70000, on: DateTime(2026, 12, 2), medicareExempt: true);
+      expect(t.incomeTax, closeTo(11520, 0.01));
+      expect(t.incomeTax / 12, closeTo(960, 0.01));
+      expect(t.monthlyNet, closeTo(4873.33, 0.01));
     });
     test('100k matches published 2026-27 example', () {
       final t = auTakeHome(100000, on: DateTime(2026, 8, 1));
@@ -226,5 +233,13 @@ void main() {
   test('categorizer avoids substring false positives', () {
     expect(Categorizer.categorize('COFFEE CLUB', -5), isNot('Fees & charges'));
     expect(Categorizer.categorize('Rent payment Ray White', -2000), 'Rent');
+  });
+
+  test('payslip take-home survives save/load and defaults to 0', () {
+    final p = Profile.loanStarter();
+    expect(p.payslipMonthlyAud, 0.0);
+    p.payslipMonthlyAud = 4873.33;
+    final back = Profile.fromJson(jsonDecode(jsonEncode(p.toJson())));
+    expect(back.payslipMonthlyAud, closeTo(4873.33, 0.001));
   });
 }
