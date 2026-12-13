@@ -28,7 +28,39 @@ class PaisaPilotApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: buildTheme(Brightness.light),
       darkTheme: buildTheme(Brightness.dark),
+      builder: (context, child) => SideMargins(child: child!),
       home: const Shell(),
+    );
+  }
+}
+
+/// On wide windows (the Mac app, tablets) keeps about 2 cm of empty space on
+/// each side so screens don't stretch edge to edge. Phones are unchanged.
+class SideMargins extends StatelessWidget {
+  final Widget child;
+  const SideMargins({super.key, required this.child});
+
+  /// Narrower than this counts as a phone: no extra margin.
+  static const wideFrom = 600.0;
+
+  /// About 2 cm on a 13-inch MacBook at its default display scaling.
+  static const margin = 100.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final mq = MediaQuery.of(context);
+    if (mq.size.width < wideFrom) return child;
+    return ColoredBox(
+      color: Theme.of(context).scaffoldBackgroundColor,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: margin),
+        // Screens that size things from the window width see the narrower area.
+        child: MediaQuery(
+          data: mq.copyWith(
+              size: Size(mq.size.width - 2 * margin, mq.size.height)),
+          child: child,
+        ),
+      ),
     );
   }
 }
