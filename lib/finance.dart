@@ -103,6 +103,7 @@ class AuYearEstimate {
   final double liability;
   final double withheld; // PAYG withheld by employers (actual + projected)
   final bool usesActual; // built from payslip / myGov year-to-date figures
+  final bool fromEmployers; // pay so far + each job's paydays left
   final double ytdIncome;
   final double ytdWithheld;
   const AuYearEstimate({
@@ -119,6 +120,7 @@ class AuYearEstimate {
     required this.liability,
     required this.withheld,
     this.usesActual = false,
+    this.fromEmployers = false,
     this.ytdIncome = 0,
     this.ytdWithheld = 0,
   });
@@ -144,15 +146,25 @@ AuYearEstimate auYearEstimate({
   double? ytdWithheld,
   double remainingSalaryMonths = 0,
   double remainingMonths = 0,
+  // Rest-of-year pay and withholding worked out from each employer's usual
+  // pay and paydays left. When given, replaces the salary-based projection.
+  double? projectedTaxedIncome,
+  double? projectedWithheld,
 }) {
-  final useActual = ytdTaxedIncome != null && ytdTaxedIncome > 0;
-  final salaryMonths = useActual
-      ? remainingSalaryMonths.clamp(0, 12).toDouble()
-      : monthsWorkedInFy.clamp(0, 12).toDouble();
+  final fromEmployers = projectedTaxedIncome != null;
+  final useActual =
+      fromEmployers || (ytdTaxedIncome != null && ytdTaxedIncome > 0);
+  final salaryMonths = fromEmployers
+      ? 0.0
+      : useActual
+          ? remainingSalaryMonths.clamp(0, 12).toDouble()
+          : monthsWorkedInFy.clamp(0, 12).toDouble();
   final salary = annualSalary * salaryMonths / 12;
-  final otherPortion = useActual
-      ? otherTaxedIncome / 12 * remainingMonths.clamp(0, 12)
-      : otherTaxedIncome;
+  final double otherPortion = fromEmployers
+      ? (projectedTaxedIncome ?? 0.0)
+      : useActual
+          ? otherTaxedIncome / 12 * remainingMonths.clamp(0, 12)
+          : otherTaxedIncome;
   final taxedOther = (useActual ? (ytdTaxedIncome ?? 0.0) : 0.0) + otherPortion;
   // Standard $1,000 work deduction from 2026-27 unless actual is higher.
   final standard = fyStartYear >= activeRules.standardDeductionFromFy
@@ -187,12 +199,14 @@ AuYearEstimate auYearEstimate({
   // PAYG withholding: employers withhold as if the pay rate continued all
   // year (and include Medicare unless a variation is lodged).
   double withheld = useActual ? (ytdWithheld ?? 0.0) : 0.0;
-  if (annualSalary > 0 && salaryMonths > 0) {
+  if (fromEmployers) {
+    withheld += projectedWithheld ?? 0.0;
+  } else if (annualSalary > 0 && salaryMonths > 0) {
     final full = auTakeHome(annualSalary,
         on: DateTime(fyStartYear, 7, 1), medicareExempt: false);
     withheld += (full.incomeTax + full.medicare) * salaryMonths / 12;
   }
-  if (otherPortion > 0) {
+  if (!fromEmployers && otherPortion > 0) {
     if (annualSalary > 0 && salaryMonths > 0) {
       // Second job: withheld without the tax-free threshold (approximation).
       withheld += otherPortion * 0.17;
@@ -218,6 +232,7 @@ AuYearEstimate auYearEstimate({
     liability: liability,
     withheld: withheld,
     usesActual: useActual,
+    fromEmployers: fromEmployers,
     ytdIncome: useActual ? (ytdTaxedIncome ?? 0.0) : 0.0,
     ytdWithheld: useActual ? (ytdWithheld ?? 0.0) : 0.0,
   );

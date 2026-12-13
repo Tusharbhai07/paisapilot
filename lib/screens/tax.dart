@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 
 import '../finance.dart';
+import '../pay.dart';
 import '../rules.dart';
 import '../main.dart' show ProfileMenu;
 import '../state.dart';
 import '../widgets/common.dart';
 import '../widgets/tax_breakdown.dart';
+import 'pay.dart' show PayView;
 
 class TaxScreen extends StatelessWidget {
   const TaxScreen({super.key});
@@ -13,19 +15,28 @@ class TaxScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 3,
+      length: 4,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Tax'),
           actions: const [ProfileMenu(), SizedBox(width: 8)],
-          bottom: const TabBar(tabs: [
-            Tab(text: 'Australia'),
-            Tab(text: 'India'),
-            Tab(text: 'Deadlines'),
-          ]),
+          bottom: const TabBar(
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
+            tabs: [
+              Tab(text: 'Pay & super'),
+              Tab(text: 'Australia'),
+              Tab(text: 'India'),
+              Tab(text: 'Deadlines'),
+            ],
+          ),
         ),
-        body: const TabBarView(
-            children: [_AustraliaTab(), _IndiaTab(), _DeadlinesTab()]),
+        body: const TabBarView(children: [
+          PayView(),
+          _AustraliaTab(),
+          _IndiaTab(),
+          _DeadlinesTab(),
+        ]),
       ),
     );
   }
@@ -55,6 +66,7 @@ class _AustraliaTabState extends State<_AustraliaTab> {
     final fyLabel = 'FY $fy-${(fy + 1).toString().substring(2)}';
 
     final fullYearPay = s.takeHome.taxable;
+    final py = s.payYearFor();
     return ListView(padding: const EdgeInsets.only(bottom: 32), children: [
       SectionCard(
         title: 'How your salary is taxed',
@@ -128,6 +140,9 @@ class _AustraliaTabState extends State<_AustraliaTab> {
               'From 2026-27 the ATO applies a \$1,000 standard deduction automatically. Only keep receipts and claim actual expenses if they add up to more than \$1,000.'),
         ]),
       ),
+      if (py.hasData)
+        _EmployerTaxCard(py: py)
+      else
       SectionCard(
         title: 'Tax already taken from your pay (FY ${fyStartYearFor(DateTime.now())}-${(fyStartYearFor(DateTime.now()) + 1).toString().substring(2)} so far)',
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -207,8 +222,12 @@ class _AustraliaTabState extends State<_AustraliaTab> {
               style: Theme.of(context).textTheme.bodySmall),
           const SizedBox(height: 8),
           if (e.usesActual) ...[
-            KV('Pay so far (actual)', aud(e.ytdIncome)),
-            KV('Projected income, rest of year',
+            KV(e.fromEmployers ? 'Pay so far (your employers)' : 'Pay so far (actual)',
+                aud(e.ytdIncome)),
+            KV(
+                e.fromEmployers
+                    ? 'Rest of year (usual pay × paydays left)'
+                    : 'Projected income, rest of year',
                 aud(e.salaryIncome + e.otherIncome - e.ytdIncome)),
           ] else ...[
             KV('Salary (${months.toStringAsFixed(1)} months worked)', aud(e.salaryIncome)),
@@ -234,7 +253,7 @@ class _AustraliaTabState extends State<_AustraliaTab> {
               aud(e.refund.abs()),
               bold: true),
           const SizedBox(height: 8),
-          if (months > 0 && months < 12)
+          if (!e.fromEmployers && months > 0 && months < 12)
             Callout(
                 'You only earn salary for part of $fyLabel, but employers withhold as if you earn it all year. That is why a refund is likely.'),
           if (e.refund > 200 && p.loan.enabled) ...[
@@ -289,6 +308,40 @@ class _AustraliaTabState extends State<_AustraliaTab> {
         }),
       ),
     ]);
+  }
+}
+
+/// Tax withheld so far, from the employers in Pay & super.
+class _EmployerTaxCard extends StatelessWidget {
+  final PayYear py;
+  const _EmployerTaxCard({required this.py});
+
+  @override
+  Widget build(BuildContext context) {
+    final aud = (double v) => formatMoney(v, 'AUD');
+    return SectionCard(
+      title:
+          'Tax already taken from your pay (FY ${py.fy}-${(py.fy + 1).toString().substring(2)} so far)',
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        for (final j in py.taxed.where((j) => j.gross > 0 || j.tax > 0))
+          KV(j.employer.name, '${aud(j.gross)} · tax ${aud(j.tax)}'),
+        const Divider(),
+        KV('All jobs', '${aud(py.gross)} · tax ${aud(py.tax)}', bold: true),
+        if (py.gross > 0)
+          KV('Withheld so far',
+              '${(py.tax / py.gross * 100).toStringAsFixed(1)}% of gross'),
+        const SizedBox(height: 8),
+        const Callout(
+            'From your employers in Pay & super (payslips and myGov figures). The refund estimate below adds each job\'s usual pay for the paydays left this year.'),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            onPressed: () => DefaultTabController.of(context).animateTo(0),
+            child: const Text('Open Pay & super'),
+          ),
+        ),
+      ]),
+    );
   }
 }
 

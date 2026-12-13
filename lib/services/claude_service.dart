@@ -4,7 +4,8 @@ import '../models.dart';
 
 class ClaudeException implements Exception {
   final String message;
-  ClaudeException(this.message);
+  final int? status; // HTTP status, e.g. 429 when a rate limit is hit
+  ClaudeException(this.message, {this.status});
   @override
   String toString() => message;
 }
@@ -18,6 +19,24 @@ class ClaudeService {
     required String model,
     required String system,
     required List<ChatMsg> history,
+  }) =>
+      send(
+        apiKey: apiKey,
+        model: model,
+        system: system,
+        messages: history
+            .map((m) => <String, dynamic>{'role': m.role, 'content': m.forModel})
+            .toList(),
+      );
+
+  /// Sends [messages] as given, so a message's content can be a list of
+  /// blocks (text, image, document) as well as plain text.
+  static Future<String> send({
+    required String apiKey,
+    required String model,
+    required String system,
+    required List<Map<String, dynamic>> messages,
+    int maxTokens = 1500,
   }) async {
     if (apiKey.trim().isEmpty) {
       throw ClaudeException(
@@ -25,11 +44,9 @@ class ClaudeService {
     }
     final body = {
       'model': model.trim().isEmpty ? defaultModel : model.trim(),
-      'max_tokens': 1500,
+      'max_tokens': maxTokens,
       'system': system,
-      'messages': history
-          .map((m) => {'role': m.role, 'content': m.forModel})
-          .toList(),
+      'messages': messages,
     };
     http.Response r;
     try {
@@ -52,7 +69,8 @@ class ClaudeService {
       final msg = decoded is Map && decoded['error'] is Map
           ? decoded['error']['message']
           : r.body;
-      throw ClaudeException('API error ${r.statusCode}: $msg');
+      throw ClaudeException('API error ${r.statusCode}: $msg',
+          status: r.statusCode);
     }
     final content = (decoded as Map)['content'] as List? ?? const [];
     final text = content

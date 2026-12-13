@@ -58,7 +58,15 @@ if (keystorePropertiesFile.exists()) {
     t = t.replace('signingConfig = signingConfigs.getByName("debug")',
                   'signingConfig = if (keystorePropertiesFile.exists()) signingConfigs.getByName("release") else signingConfigs.getByName("debug")')
 t = t.replace("targetSdk = flutter.targetSdkVersion", "targetSdk = maxOf(flutter.targetSdkVersion, 36)")
-t = t.replace("compileSdk = flutter.compileSdkVersion", "compileSdk = maxOf(flutter.compileSdkVersion, 36)")
+# Payday reminders (flutter_local_notifications) need API 37 and Java library desugaring.
+t = t.replace("compileSdk = flutter.compileSdkVersion", "compileSdk = maxOf(flutter.compileSdkVersion, 37)")
+t = t.replace("compileSdk = maxOf(flutter.compileSdkVersion, 36)", "compileSdk = maxOf(flutter.compileSdkVersion, 37)")
+if 'isCoreLibraryDesugaringEnabled' not in t:
+    if 'compileOptions {' not in t:
+        sys.exit("Could not find 'compileOptions {' in " + gradle)
+    t = t.replace('compileOptions {', 'compileOptions {\n        isCoreLibraryDesugaringEnabled = true', 1)
+if 'desugar_jdk_libs' not in t:
+    t = t.rstrip() + '\n\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
 open(gradle, 'w').write(t)
 x = open(manifest).read()
 if 'android.permission.INTERNET' not in x:
@@ -71,10 +79,28 @@ if 'android.permission.INTERNET' not in x:
         </intent>
     </queries>
     ''' + x[i:]
+# Payday reminders: re-scheduled after a reboot or an app update.
+if 'RECEIVE_BOOT_COMPLETED' not in x:
+    i = x.index('<application')
+    x = x[:i] + '<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>\n    ' + x[i:]
+if 'ScheduledNotificationReceiver' not in x:
+    i = x.rindex('</application>')
+    x = x[:i] + '''    <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver" />
+        <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>
+            </intent-filter>
+        </receiver>
+    ''' + x[i:]
 x = x.replace('android:label="paisapilot"', 'android:label="PaisaPilot"')
 open(manifest, 'w').write(x)
-print("Gradle signing, target SDK and manifest updated.")
+print("Gradle signing, SDK levels, desugaring and manifest updated.")
 PY
+# Reminder icon (and the rule that keeps it in release builds).
+cp -R tool/android/res/. android/app/src/main/res/
 echo
 echo "Next: dart run flutter_launcher_icons && flutter test && flutter run"
 echo "BACK UP $KEYSTORE and its password. Without them you can never update the app."

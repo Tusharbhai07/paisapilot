@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../finance.dart';
 import '../main.dart' show ProfileMenu;
 import '../models.dart';
+import '../pay.dart';
 import '../state.dart';
 import '../widgets/common.dart';
 import '../widgets/category_style.dart';
@@ -11,6 +12,7 @@ import '../widgets/tax_breakdown.dart';
 import '../widgets/line_chart.dart';
 import '../widgets/pay_flow.dart';
 import '../widgets/txn_tile.dart';
+import 'pay.dart' show PayScreen, uploadPayslips;
 import 'transactions.dart' show openTxnEditor, importStatement;
 
 class DashboardScreen extends StatelessWidget {
@@ -45,7 +47,8 @@ class DashboardScreen extends StatelessWidget {
     final sentNow = s.monthGoalTransfers(now);
     // One take-home figure everywhere: payslip amount if set, else estimate.
     final incomeNow = s.monthlyPayNow;
-    final usingPayslip = s.usingPayslip && s.salaryStarted;
+    final usingPayslip =
+        s.usingEmployers || (s.usingPayslip && s.salaryStarted);
     final receivedNow = s.incomeRecorded(now);
     final leftNow = incomeNow - spentNow - sentNow;
     final recent = [...p.txns]..sort((a, b) => b.date.compareTo(a.date));
@@ -141,7 +144,9 @@ class DashboardScreen extends StatelessWidget {
                     child: Text(
                         [
                           if (usingPayslip)
-                            'From your payslip (Settings → Profile)'
+                            s.usingEmployers
+                                ? 'From your payslips (Tax → Pay & super)'
+                                : 'From your payslip (Settings → Profile)'
                           else if (th.taxable > 0)
                             'Salary after tax · tap to see how · add payslip amount in Settings',
                           if (receivedNow > 0)
@@ -153,6 +158,25 @@ class DashboardScreen extends StatelessWidget {
               ),
               ),
             ),
+            // ---------------------------------------------- payday reminders
+            for (final (e, d) in paydaysAwaitingPayslip(p, now).take(2))
+              _PaydayCard(employer: e, date: d),
+            if (p.employers.isEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                child: Card(
+                  margin: EdgeInsets.zero,
+                  child: ListTile(
+                    leading: Icon(Icons.receipt_long_rounded, color: cs.primary),
+                    title: const Text('Add your payslips'),
+                    subtitle: const Text(
+                        'Exact pay, tax withheld and super for every job, with a reminder each payday.'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const PayScreen())),
+                  ),
+                ),
+              ),
             // ------------------------------------------------- quick actions
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
@@ -174,15 +198,19 @@ class DashboardScreen extends StatelessWidget {
                     icon: Icons.payments_rounded,
                     label: 'Income',
                     onTap: () => openTxnEditor(context, category: 'Income')),
+                _QuickAction(
+                    icon: Icons.receipt_long_rounded,
+                    label: 'Payslip',
+                    onTap: () => uploadPayslips(context)),
               ]),
             ),
             // ------------------------------------------- where pay goes
-            if (th.taxable > 0)
+            if (s.monthlyGross > 0)
               PayFlowCard(
                 monthName: monthNames[now.month - 1],
-                gross: th.taxable / 12,
+                gross: s.monthlyGross,
                 tax: usingPayslip
-                    ? (th.taxable / 12 - incomeNow).clamp(0.0, double.infinity).toDouble()
+                    ? (s.monthlyGross - incomeNow).clamp(0.0, double.infinity).toDouble()
                     : (th.incomeTax + th.medicare) / 12,
                 taxLabel: usingPayslip
                     ? 'Tax and deductions (payslip)'
@@ -466,6 +494,43 @@ class _HeroStat extends StatelessWidget {
                   fontWeight: FontWeight.w700)),
         ]),
       );
+}
+
+/// Payday with no payslip yet: a nudge to upload it.
+class _PaydayCard extends StatelessWidget {
+  final Employer employer;
+  final DateTime date;
+  const _PaydayCard({required this.employer, required this.date});
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final fg = cs.onTertiaryContainer;
+    final ago = daysBetween(date, DateTime.now());
+    final when = ago == 0
+        ? 'today'
+        : ago == 1
+            ? 'yesterday'
+            : dayDate(date);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+      child: Card(
+        margin: EdgeInsets.zero,
+        color: cs.tertiaryContainer,
+        child: ListTile(
+          leading: Icon(Icons.payments_rounded, color: fg),
+          title: Text('Payday at ${employer.name} ($when)',
+              style: TextStyle(color: fg, fontWeight: FontWeight.w700)),
+          subtitle: Text('Upload the payslip to keep pay, tax and super exact.',
+              style: TextStyle(color: fg)),
+          trailing: FilledButton(
+            onPressed: () => uploadPayslips(context),
+            child: const Text('Upload'),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _QuickAction extends StatelessWidget {

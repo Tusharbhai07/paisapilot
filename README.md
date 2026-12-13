@@ -6,10 +6,11 @@ A Flutter app for Indians earning in Australia who have money goals in India: pa
 
 | Tab | What it does |
 |---|---|
-| **Home** | Take-home pay now and once your salary starts, surplus, the next two tax deadlines, a payday plan (what to move each fortnight), the real cost of transfers to India, loan and home progress, and balances in both currencies |
+| **Home** | Take-home pay now and once your salary starts (from your payslips once you add them), a payday prompt to upload the payslip, surplus, the next two tax deadlines, a payday plan (what to move each fortnight), the real cost of transfers to India, loan and home progress, and balances in both currencies |
 | **Money** | Add transactions or import bank CSVs (CommBank, ANZ, NAB, Westpac, ING, Up, SBI, HDFC) with automatic categories and duplicate skipping. For a remittance, enter the ₹ received to record your real rate, and optionally the matching credit in NRE/NRO |
 | **Plan** | Loan: EMI for any timeline checked against your pay, what-you-actually-send simulation, lump sums, and a comparison table. Home: down payment or buy outright, stamp duty, NRE FD returns, NRI home loan, and saving that starts when your salary does. Together: full monthly budget, "loan first, then home" |
-| **Tax → Australia** | Year-to-date gross pay and tax withheld copied from myGov or your payslips (all jobs), so the refund uses what has really been taken out and only projects the rest of the year. Also temporary-resident and Medicare-levy settings, the $1,000 standard deduction, LITO, part-year salary, an estimated PAYG refund for this FY and next, and a button to turn the refund into a loan lump sum. Includes myTax steps |
+| **Tax → Pay & super** | Every employer in one list, like the income statements in myGov: gross pay, tax withheld, take-home and super for the year, per job and in total, with a projection to 30 June. Upload many payslips at once; the AI reads them and the app flags duplicates, missing pays and figures that don't add up. Payday reminders, tax-free income, and super: fund balances and what each employer has paid against the 12% guarantee. See **Payslips, employers and super** below |
+| **Tax → Australia** | Uses your employers from Pay & super when you've added them. Otherwise, year-to-date gross pay and tax withheld copied from myGov or your payslips (all jobs), so the refund uses what has really been taken out and only projects the rest of the year. Also temporary-resident and Medicare-levy settings, the $1,000 standard deduction, LITO, part-year salary, an estimated PAYG refund for this FY and next, and a button to turn the refund into a loan lump sum. Includes myTax steps |
 | **Tax → India** | NRO/NRE interest, rent, TDS, education-loan interest, TRC/Form 10F. Compares old and new regimes for NRIs (no resident rebate), applies the India–Australia DTAA 15% cap where it is cheaper, estimates refund or tax due, and tells you whether ITR-2 is needed. Includes filing steps |
 | **Tax → Deadlines** | The next 12 months of ATO and Indian income-tax dates with countdowns, plus document checklists for each country |
 | **Advisor** | Groq's free API by default, your own self-hosted model, or Claude, given a snapshot of the active profile: income, spending, accounts, goals, tax estimates and remittance costs |
@@ -34,7 +35,7 @@ Not modelled: Medicare levy surcharge, HELP, capital gains, surcharge on very hi
 
 ## Run it
 
-You need the Flutter SDK (3.29+) and Android Studio.
+You need the Flutter SDK (3.44+) and Android Studio.
 
 ```bash
 cd paisapilot
@@ -209,6 +210,24 @@ Android blocks plain `http://`, which is one more reason to use the https addres
 - **Privacy:** your financial summary never leaves your own devices.
 - **Mix and match:** each phone chooses its own provider, so you can keep a Claude key as a backup.
 
+## Payslips, employers and super
+
+**Tax → Pay & super** keeps one entry per employer, like the income statements in myGov: what each job has paid this financial year, the tax it withheld and the super it paid, plus totals and a projection to 30 June. Tax → Australia, the home screen and the advisor all use these figures once you add an employer.
+
+- **Upload payslips:** tap **Upload payslips** (also on the home screen) and pick as many files as you like at once: PDF, PNG, JPG, WEBP or TXT. The AI provider chosen in Settings only reads each payslip and returns its figures. The app then checks them itself:
+  - **Duplicate:** the same pay date or pay period as a payslip you already have, or the same amounts within 3 days. Duplicates start unticked, so they aren't added twice.
+  - **Missing pay:** a gap in the pay schedule, or year-to-date totals that grow by more than the payslips in between.
+  - **Check:** a figure that doesn't appear in the file, tax higher than gross pay, or a pay date in the future.
+  - You see every payslip before anything is saved and can correct any figure. **Type one in** adds a payslip by hand.
+- **Scans and photos** need Claude (Settings → AI advisor → Claude API). Groq and your own server read PDFs that contain text, which most payroll PDFs do. Remove the password from a protected PDF first.
+- **Pay frequency and payday** are set on each employer (weekly, fortnightly or monthly). The first upload guesses them from the payslips.
+- **Payday reminders:** at 6 pm on each payday, a notification asks for that day's payslip; tapping it opens Pay & super. They're scheduled on the device, so they arrive with the app closed. Turn them off per employer.
+- **myGov cross-check:** type an employer's year-to-date figures from myGov (Employment → Income statements) into the employer. The app shows them beside your payslip totals and points out a difference.
+- **Tax-free income** (a scholarship stipend, say) counts towards money in hand but not taxable income. Tax-free allowances on a payslip are counted the same way.
+- **Super:** fund balances, the super each employer has paid compared with 12% of gross pay, and a warning when it looks short. From 1 July 2026 employers must pay super within 7 business days of each payday (Payday Super), so it should show up in your fund soon after payday.
+
+PDF text is read on the device with Syncfusion's PDF library (`syncfusion_flutter_pdf`). It is free for individuals and small businesses under the [Syncfusion Community License](https://www.syncfusion.com/products/communitylicense); check that you qualify before publishing the app commercially.
+
 ## Bank feeds (next step)
 
 - **Australia:** Consumer Data Right providers such as Basiq or Fiskil.
@@ -223,18 +242,19 @@ lib/
   config.dart           app version + your GitHub repo (for updates)
   rules.dart            tax rules loaded from JSON (bundled copy + downloaded copy)
   finance.dart          AU tax + LITO + part-year/PAYG, India NRI tax + DTAA, EMI, savings, deadlines, formatting
-  models.dart           Profile, TaxProfile, Account, Txn (with ₹-received), LoanGoal, HomeGoal
+  models.dart           Profile, TaxProfile, Account, Txn (with ₹-received), LoanGoal, HomeGoal, Employer, Payslip, SuperFund
+  pay.dart              paydays, per-employer year totals, projections, payslip checks (duplicates, missing pays)
   state.dart            storage, live rate, analytics, payday plan, remittance cost, advisor snapshot
-  services/             fx, Claude, CSV import, categoriser, GitHub updates
-  screens/              onboarding, dashboard, transactions, plan, tax, advisor, settings
+  services/             fx, Claude, CSV import, categoriser, GitHub updates, payslip reader, payday reminders
+  screens/              onboarding, dashboard, transactions, plan, tax, pay & super, advisor, settings
   widgets/              cards, number fields, charts
 rules/tax_rules.json    the live tax rules phones download - edit this when rates change
-tool/setup_android.*    one-time signing key + Android settings
+tool/setup_android.*    one-time signing key + Android settings (incl. payday reminders)
 tool/release.ps1|.sh    one-command release: GitHub APK, or Play bundle with -Play / --play
 docs/privacy.html       privacy policy (publish with GitHub Pages)
 assets/icon, assets/store  app icon and Play Store graphics
 PLAY_STORE.md           step-by-step Google Play guide
-test/finance_test.dart
+test/finance_test.dart, test/pay_test.dart
 ```
 
 Planning tool only, not financial, tax or legal advice. For Australian tax questions see a registered tax agent; for Indian tax, see a CA.

@@ -66,7 +66,8 @@ class LocalLlmService {
     }
     if (r.statusCode == 429) {
       throw ClaudeException(
-          'Free limit reached for now. Wait a minute and ask again (daily limits reset every 24 hours).');
+          'Free limit reached for now. Wait a minute and ask again (daily limits reset every 24 hours).',
+          status: 429);
     }
     if (r.statusCode == 413) {
       throw ClaudeException(

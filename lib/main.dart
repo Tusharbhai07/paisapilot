@@ -3,16 +3,26 @@ import 'package:flutter/material.dart';
 import 'screens/advisor.dart';
 import 'screens/dashboard.dart';
 import 'screens/onboarding.dart';
+import 'screens/pay.dart';
 import 'screens/plan.dart';
 import 'screens/settings.dart';
 import 'screens/tax.dart';
 import 'screens/transactions.dart';
+import 'services/reminders.dart';
 import 'state.dart';
 import 'theme.dart';
 import 'widgets/update_banner.dart';
 
+/// Lets a tapped payday reminder open Pay & super from anywhere.
+final navigatorKey = GlobalKey<NavigatorState>();
+
+void openPayScreen() => navigatorKey.currentState
+    ?.push(MaterialPageRoute<void>(builder: (_) => const PayScreen()));
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  Reminders.onOpen = openPayScreen;
+  Reminders.init();
   final state = AppState();
   state.load();
   runApp(AppScope(state: state, child: const PaisaPilotApp()));
@@ -24,6 +34,7 @@ class PaisaPilotApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: navigatorKey,
       title: 'PaisaPilot',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(Brightness.light),
@@ -73,6 +84,13 @@ class Shell extends StatefulWidget {
 
 class _ShellState extends State<Shell> {
   int _tab = 0;
+  bool _launchChecked = false;
+
+  /// Opened by tapping a payday reminder: go straight to Pay & super.
+  Future<void> _checkLaunch() async {
+    await Reminders.init();
+    if (Reminders.takeLaunch() && mounted) openPayScreen();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -81,6 +99,10 @@ class _ShellState extends State<Shell> {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
     if (!s.onboarded || s.profiles.isEmpty) return const OnboardingScreen();
+    if (!_launchChecked) {
+      _launchChecked = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _checkLaunch());
+    }
     const pages = [
       DashboardScreen(),
       TransactionsScreen(),

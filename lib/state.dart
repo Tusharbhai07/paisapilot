@@ -7,10 +7,12 @@ import 'package:path_provider/path_provider.dart';
 
 import 'finance.dart';
 import 'models.dart';
+import 'pay.dart';
 import 'rules.dart';
 import 'services/claude_service.dart';
 import 'config.dart';
 import 'services/fx_service.dart';
+import 'services/reminders.dart';
 import 'services/update_service.dart';
 
 class AppState extends ChangeNotifier {
@@ -73,6 +75,7 @@ class AppState extends ChangeNotifier {
     if (rulesJson != null) _applyRules(rulesJson!);
     loaded = true;
     notifyListeners();
+    syncReminders();
     refreshFx();
     // Keep the rate live while the app is open.
     _fxTimer?.cancel();
@@ -362,16 +365,59 @@ class AppState extends ChangeNotifier {
   /// Take-home right now (before a future salary start, only other income).
   TakeHome get takeHomeNow => _takeHome(salaryStarted);
 
-  /// True when the user typed their real take-home from a payslip.
-  bool get usingPayslip => p.payslipMonthlyAud > 0;
+  /// True when take-home comes from real pay: the employers in Tax → Pay &
+  /// super (payslips or typed-in usual pay), or the amount typed in Settings.
+  bool get usingPayslip => usingEmployers || p.payslipMonthlyAud > 0;
 
-  /// THE monthly take-home used on every screen: payslip amount if entered,
-  /// otherwise the after-tax estimate from salary.
-  double get monthlyPay => usingPayslip ? p.payslipMonthlyAud : takeHome.monthlyNet;
+  /// THE monthly take-home used on every screen: the employers' usual pay if
+  /// known, else the payslip amount from Settings, else the after-tax
+  /// estimate from salary.
+  double get monthlyPay => usingEmployers
+      ? employerMonthly.$2
+      : (p.payslipMonthlyAud > 0 ? p.payslipMonthlyAud : takeHome.monthlyNet);
 
   /// Same, but zero salary before a future start date.
-  double get monthlyPayNow =>
-      salaryStarted ? monthlyPay : takeHomeNow.monthlyNet;
+  double get monthlyPayNow => usingEmployers || salaryStarted
+      ? monthlyPay
+      : takeHomeNow.monthlyNet;
+
+  /// Monthly pay before tax that goes with [monthlyPay].
+  double get monthlyGross =>
+      usingEmployers ? employerMonthly.$1 : takeHomeNow.taxable / 12;
+
+  // ---------------------------------------------------------- pay and super
+  Timer? _reminderTimer;
+
+  /// Usual monthly pay from current jobs in Pay & super: (gross, in hand).
+  (double, double) get employerMonthly => monthlyFromEmployers(p);
+
+  /// True when the employers' pay sets take-home on every screen.
+  bool get usingEmployers => employerMonthly.$2 > 0;
+
+  PayYear payYearFor([int? fy]) =>
+      payYear(p, fy ?? fyStartYearFor(DateTime.now()), DateTime.now());
+
+  /// Reschedules payday reminders shortly after employers change.
+  void syncReminders() {
+    _reminderTimer?.cancel();
+    _reminderTimer =
+        Timer(const Duration(seconds: 2), () => Reminders.sync(profiles));
+  }
+
+  /// Saves reviewed payslips; returns how many were added.
+  int addPayslips(List<PayslipDraft> drafts) {
+    final n = saveDrafts(p, drafts);
+    save();
+    syncReminders();
+    return n;
+  }
+
+  void deleteEmployer(String id) {
+    p.employers.removeWhere((e) => e.id == id);
+    p.payslips.removeWhere((x) => x.employerId == id);
+    save();
+    syncReminders();
+  }
 
   /// AUD income actually recorded in [month] (Income category, AUD accounts).
   double incomeRecorded(DateTime month) {
@@ -484,6 +530,26 @@ class AppState extends ChangeNotifier {
               audInr;
       foreignTaxAud = indiaTax.$3.liability / audInr;
     }
+    // Employers in Pay & super: actual pay so far plus each job's usual pay
+    // for the paydays left. Replaces the salary-based estimate.
+    final py = payYear(p, fy, DateTime.now());
+    if (py.hasData) {
+      return auYearEstimate(
+        fyStartYear: fy,
+        annualSalary: 0,
+        monthsWorkedInFy: 0,
+        otherTaxedIncome: 0,
+        otherUntaxedIncome: t.auBankInterestAud,
+        foreignIncomeAud: foreignAud,
+        foreignTaxPaidAud: foreignTaxAud,
+        workExpenses: t.workExpensesAud,
+        medicareExempt: t.medicareExempt,
+        ytdTaxedIncome: py.gross,
+        ytdWithheld: py.tax,
+        projectedTaxedIncome: py.projGross,
+        projectedWithheld: py.projTax,
+      );
+    }
     // Use real payslip / myGov figures when they belong to this FY.
     final useYtd = t.auYtdFy == fy && t.auYtdIncome > 0;
     final asOf = t.auYtdAsOf ?? DateTime.now();
@@ -575,6 +641,38 @@ class AppState extends ChangeNotifier {
         loanYears: p.home.loanYears,
       );
 
+  /// Employers, tax-free income and super for the advisor snapshot.
+  String _payContext() {
+    if (p.employers.isEmpty && p.superFunds.isEmpty) return '';
+    final b = StringBuffer();
+    final py = payYearFor();
+    String d(DateTime? x) =>
+        x == null ? 'no figures yet' : x.toIso8601String().substring(0, 10);
+    if (p.employers.isNotEmpty) {
+      b.writeln(
+          'EMPLOYERS, FY ${py.fy}-${py.fy + 1} so far (from payslips or myGov income statements):');
+      for (final j in py.jobs) {
+        final e = j.employer;
+        b.writeln(
+            ' - ${e.name}${e.taxFree ? ' [tax-free income]' : ''}${e.active ? '' : ' [no longer working there]'}: paid ${e.frequency.label.toLowerCase()}; gross ${formatMoney(j.gross, 'AUD')}, tax withheld ${formatMoney(j.tax, 'AUD')}, super ${formatMoney(j.superPaid, 'AUD')}, in hand ${formatMoney(j.net, 'AUD')} (as of ${d(j.asOf)}, ${j.slips.length} payslips); usual pay ${formatMoney(j.usual.gross, 'AUD')} gross / ${formatMoney(j.usual.net, 'AUD')} in hand');
+      }
+      b.writeln(
+          ' Totals so far: taxable gross ${formatMoney(py.gross, 'AUD')}, tax withheld ${formatMoney(py.tax, 'AUD')}, tax-free income ${formatMoney(py.taxFreeIncome, 'AUD')}, employer super ${formatMoney(py.superPaid, 'AUD')}');
+      b.writeln(
+          ' Projected rest of year: gross ${formatMoney(py.projGross, 'AUD')}, tax ${formatMoney(py.projTax, 'AUD')}');
+      final issues = payIssues(p, py.fy, DateTime.now());
+      if (issues.isNotEmpty) {
+        b.writeln(' Payslip gaps: ${issues.take(3).map((x) => x.message).join(' | ')}');
+      }
+    }
+    if (p.superFunds.isNotEmpty) {
+      final total = p.superFunds.fold(0.0, (a, f) => a + f.balance);
+      b.writeln(
+          'SUPER: balance ${formatMoney(total, 'AUD')} across ${p.superFunds.map((f) => f.name).join(', ')}');
+    }
+    return b.toString();
+  }
+
   /// Snapshot handed to the AI advisor as context.
   String advisorContext() {
     final th = takeHome;
@@ -590,6 +688,7 @@ class AppState extends ChangeNotifier {
           'Take-home used for all plans: ${formatMoney(monthlyPay, 'AUD')}/month (${usingPayslip ? 'from payslip' : 'estimated after AU tax and Medicare'}); app estimate ${formatMoney(th.monthlyNet, 'AUD')}/month')
       ..writeln(
           'Average monthly spending: ${formatMoney(avgMonthlySpend, 'AUD')}')
+      ..write(_payContext())
       ..writeln('Monthly surplus before goals: ${formatMoney(monthlySurplusAud, 'AUD')}')
       ..writeln('Accounts:');
     for (final a in p.accounts) {

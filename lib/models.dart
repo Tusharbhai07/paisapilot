@@ -316,6 +316,220 @@ class TaxProfile {
       );
 }
 
+// ------------------------------------------------------------- pay and super
+enum PayFrequency { weekly, fortnightly, monthly }
+
+extension PayFrequencyX on PayFrequency {
+  String get label => switch (this) {
+        PayFrequency.weekly => 'Weekly',
+        PayFrequency.fortnightly => 'Fortnightly',
+        PayFrequency.monthly => 'Monthly',
+      };
+
+  /// Number of pays in a year.
+  double get perYear => switch (this) {
+        PayFrequency.weekly => 52,
+        PayFrequency.fortnightly => 26,
+        PayFrequency.monthly => 12,
+      };
+}
+
+/// A job, or another regular income such as a scholarship stipend. Mirrors an
+/// employer on the ATO's income statements in myGov.
+class Employer {
+  String id;
+  String name;
+  String abn; // optional; matches payslips and the ATO income statement
+  PayFrequency frequency;
+  DateTime? payDate; // any known payday; the others follow from [frequency]
+  bool remind; // reminder to upload the payslip on payday
+  bool active; // false = no longer working here (history is kept)
+  bool taxFree; // e.g. a scholarship stipend: no tax, not taxable income
+  String superFund; // fund this employer pays super into (optional)
+  // Usual amounts for one pay. Filled from the latest payslip; editable.
+  double grossPerPay;
+  double taxPerPay;
+  double netPerPay;
+  double superPerPay;
+  // Year-to-date figures copied from myGov (ATO income statement).
+  double atoGross;
+  double atoTax;
+  double atoSuper; // from myGov → ATO → Super, optional
+  DateTime? atoAsOf;
+  int atoFy; // FY start year the myGov figures belong to
+
+  Employer({
+    String? id,
+    required this.name,
+    this.abn = '',
+    this.frequency = PayFrequency.fortnightly,
+    this.payDate,
+    this.remind = true,
+    this.active = true,
+    this.taxFree = false,
+    this.superFund = '',
+    this.grossPerPay = 0,
+    this.taxPerPay = 0,
+    this.netPerPay = 0,
+    this.superPerPay = 0,
+    this.atoGross = 0,
+    this.atoTax = 0,
+    this.atoSuper = 0,
+    this.atoAsOf,
+    this.atoFy = 0,
+  }) : id = id ?? newId();
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'abn': abn,
+        'frequency': frequency.name,
+        'payDate': payDate?.toIso8601String(),
+        'remind': remind,
+        'active': active,
+        'taxFree': taxFree,
+        'superFund': superFund,
+        'grossPerPay': grossPerPay,
+        'taxPerPay': taxPerPay,
+        'netPerPay': netPerPay,
+        'superPerPay': superPerPay,
+        'atoGross': atoGross,
+        'atoTax': atoTax,
+        'atoSuper': atoSuper,
+        'atoAsOf': atoAsOf?.toIso8601String(),
+        'atoFy': atoFy,
+      };
+
+  factory Employer.fromJson(Map<String, dynamic> j) => Employer(
+        id: j['id'] as String?,
+        name: '${j['name'] ?? 'Employer'}',
+        abn: '${j['abn'] ?? ''}',
+        frequency: PayFrequency.values.firstWhere(
+            (f) => f.name == j['frequency'],
+            orElse: () => PayFrequency.fortnightly),
+        payDate: j['payDate'] == null ? null : DateTime.tryParse('${j['payDate']}'),
+        remind: j['remind'] != false,
+        active: j['active'] != false,
+        taxFree: j['taxFree'] == true,
+        superFund: '${j['superFund'] ?? ''}',
+        grossPerPay: _d(j['grossPerPay']),
+        taxPerPay: _d(j['taxPerPay']),
+        netPerPay: _d(j['netPerPay']),
+        superPerPay: _d(j['superPerPay']),
+        atoGross: _d(j['atoGross']),
+        atoTax: _d(j['atoTax']),
+        atoSuper: _d(j['atoSuper']),
+        atoAsOf: j['atoAsOf'] == null ? null : DateTime.tryParse('${j['atoAsOf']}'),
+        atoFy: _i(j['atoFy']),
+      );
+}
+
+/// One pay, read from a payslip (by the AI) or typed in.
+class Payslip {
+  String id;
+  String employerId;
+  DateTime payDate;
+  DateTime? periodStart;
+  DateTime? periodEnd;
+  double gross; // taxable gross for this pay
+  double tax; // PAYG tax withheld
+  double net; // paid into your bank
+  double superAmt; // employer super for this pay
+  double taxFree; // tax-free allowances/reimbursements included in net
+  double? ytdGross;
+  double? ytdTax;
+  double? ytdSuper;
+  String fileName;
+  bool verified; // every amount was found in the payslip file
+  DateTime addedAt;
+
+  Payslip({
+    String? id,
+    required this.employerId,
+    required this.payDate,
+    this.periodStart,
+    this.periodEnd,
+    this.gross = 0,
+    this.tax = 0,
+    this.net = 0,
+    this.superAmt = 0,
+    this.taxFree = 0,
+    this.ytdGross,
+    this.ytdTax,
+    this.ytdSuper,
+    this.fileName = '',
+    this.verified = false,
+    DateTime? addedAt,
+  })  : id = id ?? newId(),
+        addedAt = addedAt ?? DateTime.now();
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'employerId': employerId,
+        'payDate': payDate.toIso8601String(),
+        'periodStart': periodStart?.toIso8601String(),
+        'periodEnd': periodEnd?.toIso8601String(),
+        'gross': gross,
+        'tax': tax,
+        'net': net,
+        'superAmt': superAmt,
+        'taxFree': taxFree,
+        if (ytdGross != null) 'ytdGross': ytdGross,
+        if (ytdTax != null) 'ytdTax': ytdTax,
+        if (ytdSuper != null) 'ytdSuper': ytdSuper,
+        'fileName': fileName,
+        'verified': verified,
+        'addedAt': addedAt.toIso8601String(),
+      };
+
+  factory Payslip.fromJson(Map<String, dynamic> j) {
+    double? opt(dynamic v) => v is num ? v.toDouble() : null;
+    return Payslip(
+      id: j['id'] as String?,
+      employerId: '${j['employerId'] ?? ''}',
+      payDate: DateTime.tryParse('${j['payDate']}') ?? DateTime.now(),
+      periodStart: j['periodStart'] == null ? null : DateTime.tryParse('${j['periodStart']}'),
+      periodEnd: j['periodEnd'] == null ? null : DateTime.tryParse('${j['periodEnd']}'),
+      gross: _d(j['gross']),
+      tax: _d(j['tax']),
+      net: _d(j['net']),
+      superAmt: _d(j['superAmt']),
+      taxFree: _d(j['taxFree']),
+      ytdGross: opt(j['ytdGross']),
+      ytdTax: opt(j['ytdTax']),
+      ytdSuper: opt(j['ytdSuper']),
+      fileName: '${j['fileName'] ?? ''}',
+      verified: j['verified'] == true,
+      addedAt: DateTime.tryParse('${j['addedAt']}'),
+    );
+  }
+}
+
+/// A super fund account and its balance (copied from the fund's app or myGov).
+class SuperFund {
+  String id;
+  String name;
+  double balance;
+  DateTime? asOf;
+
+  SuperFund({String? id, required this.name, this.balance = 0, this.asOf})
+      : id = id ?? newId();
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'balance': balance,
+        'asOf': asOf?.toIso8601String(),
+      };
+
+  factory SuperFund.fromJson(Map<String, dynamic> j) => SuperFund(
+        id: j['id'] as String?,
+        name: '${j['name'] ?? 'Super fund'}',
+        balance: _d(j['balance']),
+        asOf: j['asOf'] == null ? null : DateTime.tryParse('${j['asOf']}'),
+      );
+}
+
 class Profile {
   String id;
   String name;
@@ -332,6 +546,9 @@ class Profile {
   List<Txn> txns;
   LoanGoal loan;
   HomeGoal home;
+  List<Employer> employers;
+  List<Payslip> payslips;
+  List<SuperFund> superFunds;
 
   Profile({
     String? id,
@@ -349,7 +566,13 @@ class Profile {
     List<Txn>? txns,
     LoanGoal? loan,
     HomeGoal? home,
+    List<Employer>? employers,
+    List<Payslip>? payslips,
+    List<SuperFund>? superFunds,
   })  : id = id ?? newId(),
+        employers = employers ?? [],
+        payslips = payslips ?? [],
+        superFunds = superFunds ?? [],
         tax = tax ?? TaxProfile(),
         budgets = budgets ?? {},
         accounts = accounts ?? [],
@@ -360,6 +583,13 @@ class Profile {
   Account? accountById(String id) {
     for (final a in accounts) {
       if (a.id == id) return a;
+    }
+    return null;
+  }
+
+  Employer? employerById(String id) {
+    for (final e in employers) {
+      if (e.id == id) return e;
     }
     return null;
   }
@@ -380,6 +610,9 @@ class Profile {
         'txns': txns.map((t) => t.toJson()).toList(),
         'loan': loan.toJson(),
         'home': home.toJson(),
+        'employers': employers.map((e) => e.toJson()).toList(),
+        'payslips': payslips.map((e) => e.toJson()).toList(),
+        'superFunds': superFunds.map((e) => e.toJson()).toList(),
       };
 
   factory Profile.fromJson(Map<String, dynamic> j) => Profile(
@@ -411,6 +644,15 @@ class Profile {
         home: j['home'] is Map
             ? HomeGoal.fromJson(Map<String, dynamic>.from(j['home'] as Map))
             : HomeGoal(),
+        employers: ((j['employers'] ?? []) as List)
+            .map((e) => Employer.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList(),
+        payslips: ((j['payslips'] ?? []) as List)
+            .map((e) => Payslip.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList(),
+        superFunds: ((j['superFunds'] ?? []) as List)
+            .map((e) => SuperFund.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList(),
       );
 
   /// Starter profile: graduate repaying an Indian education loan.

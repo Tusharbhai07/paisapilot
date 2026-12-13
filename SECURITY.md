@@ -29,6 +29,8 @@ You can expect an acknowledgement within 7 days and an update on a fix within 30
 - **On the device only:** profiles, transactions, imported statements and plans are stored in the app's private storage on the phone. There is no PaisaPilot server and no account system.
 - **API keys:** Groq, Claude or own-server keys are stored only on the phone and are left out of backups.
 - **AI advisor:** when you ask a question, your message and a short summary of your finances (totals, categories, goals; no account numbers) are sent to the AI provider you chose (Groq, Anthropic or your own server). Nothing is sent unless you use the advisor.
+- **Payslip reading:** when you upload payslips, the text of each one goes to the same AI provider, which returns the figures. For scanned PDFs and photos (Claude only), the file itself is sent. The app keeps only the figures and the file name, not the file.
+- **Payday reminders:** scheduled on the device by the operating system. No notification server is involved.
 - **Other network calls:** exchange rates (Yahoo Finance, Coinbase, Frankfurter, open.er-api), tax-rule updates and update checks (GitHub). These send no personal data.
 - **Backups:** backups you copy or save contain your financial data in plain text. Keep them somewhere private.
 
@@ -36,7 +38,7 @@ You can expect an acknowledgement within 7 days and an update on a fix within 30
 
 - leaks of financial data or API keys from the app
 - tampered tax-rule or update files being accepted
-- crashes or data loss triggered by a crafted bank statement file
+- crashes or data loss triggered by a crafted bank statement or payslip file
 
 ## Out of scope
 

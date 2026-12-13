@@ -6,6 +6,7 @@
 #   2. writes android/key.properties (git-ignored) pointing at it
 #   3. makes release builds use that key and target Android 16 (API 36)
 #   4. adds internet access + browser-link permission and the app name
+#   5. sets up payday reminders (API 37, desugaring, boot receiver, icon)
 # Safe to re-run: steps already done are skipped.
 $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
@@ -103,7 +104,22 @@ if (keystorePropertiesFile.exists()) {
 }
 # Google Play requires targeting Android 16 (API 36) from 31 Aug 2026.
 $t = $t.Replace("targetSdk = flutter.targetSdkVersion", "targetSdk = maxOf(flutter.targetSdkVersion, 36)")
-$t = $t.Replace("compileSdk = flutter.compileSdkVersion", "compileSdk = maxOf(flutter.compileSdkVersion, 36)")
+# Payday reminders (flutter_local_notifications) need API 37 and Java library desugaring.
+$t = $t.Replace("compileSdk = flutter.compileSdkVersion", "compileSdk = maxOf(flutter.compileSdkVersion, 37)")
+$t = $t.Replace("compileSdk = maxOf(flutter.compileSdkVersion, 36)", "compileSdk = maxOf(flutter.compileSdkVersion, 37)")
+if (-not $t.Contains("isCoreLibraryDesugaringEnabled")) {
+  $i = $t.IndexOf("compileOptions {")
+  if ($i -lt 0) { throw "Could not find 'compileOptions {' in $gradle" }
+  $t = $t.Insert($i + "compileOptions {".Length, "`n        isCoreLibraryDesugaringEnabled = true")
+}
+if (-not $t.Contains("desugar_jdk_libs")) {
+  $deps = @'
+dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+}
+'@
+  $t = $t.TrimEnd() + "`n`n" + $deps.Trim() + "`n"
+}
 Write-Text $gradle $t
 
 # ------------------------------------------------------------------ 3. manifest
@@ -122,8 +138,37 @@ if ($x -notmatch 'android.permission.INTERNET') {
   $x = $x.Insert($i, $add.TrimStart() + "`n    ")
   Write-Host "Added internet permission and browser-link query."
 }
+# Payday reminders: re-scheduled after a reboot or an app update.
+if (-not $x.Contains("RECEIVE_BOOT_COMPLETED")) {
+  $i = $x.IndexOf("<application")
+  $x = $x.Insert($i, '<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>' + "`n    ")
+}
+if (-not $x.Contains("ScheduledNotificationReceiver")) {
+  $receivers = @'
+<receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver" />
+        <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>
+            </intent-filter>
+        </receiver>
+'@
+  $i = $x.LastIndexOf("</application>")
+  $x = $x.Insert($i, "    " + $receivers.Trim() + "`n    ")
+  Write-Host "Added payday reminder receivers."
+}
 $x = $x.Replace('android:label="paisapilot"', 'android:label="PaisaPilot"')
 Write-Text $manifest $x
+
+# ------------------------------------------------- 4. reminder icon (+ keep rule)
+$src = (Resolve-Path "tool/android/res").Path
+foreach ($f in Get-ChildItem $src -Recurse -File) {
+  $dest = Join-Path "android/app/src/main/res" $f.FullName.Substring($src.Length + 1)
+  New-Item -ItemType Directory -Force -Path (Split-Path $dest) | Out-Null
+  Copy-Item $f.FullName $dest -Force
+}
 
 Write-Host ""
 Write-Host "Done. Next:"

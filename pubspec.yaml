@@ -13,6 +13,11 @@ dependencies:
   path_provider: ^2.1.4
   file_picker: ^10.3.3
   url_launcher: ^6.3.0
+  # Payday reminders
+  flutter_local_notifications: ^23.0.4
+  timezone: ^0.11.0
+  # Reading text out of payslip PDFs (Syncfusion Community License)
+  syncfusion_flutter_pdf: ^35.1.37
 
 dev_dependencies:
   flutter_test:

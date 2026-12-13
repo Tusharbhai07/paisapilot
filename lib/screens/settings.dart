@@ -139,7 +139,9 @@ class SettingsScreen extends StatelessWidget {
                 }),
             Padding(
               padding: const EdgeInsets.only(top: 4, bottom: 4),
-              child: Callout(s.usingPayslip
+              child: Callout(s.usingEmployers
+                  ? 'Every screen uses ${formatMoney(s.monthlyPay, 'AUD')}/month from your employers in Tax → Pay & super, so this field is not used.'
+                  : s.usingPayslip
                   ? 'Every screen now uses ${formatMoney(s.monthlyPay, 'AUD')}/month from your payslip. Set to 0 to go back to the estimate.'
                   : 'Leave at 0 to use the estimate above. Once you get a payslip, type the net pay per month here so every screen uses your real number. Paid fortnightly? Net pay × 26 ÷ 12.'),
             ),
