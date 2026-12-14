@@ -113,7 +113,7 @@ class SettingsScreen extends StatelessWidget {
                   s.save();
                 }),
             KV('Estimated take-home after tax',
-                '${formatMoney(th.monthlyNet, 'AUD')}/mo · ${formatMoney(th.fortnightlyNet, 'AUD')}/fortnight'),
+                '${formatMoney(p.payPeriod.fromMonthly(th.monthlyNet), 'AUD')}/${p.payPeriod.unit}'),
             KV('Tax + Medicare taken out',
                 '${formatMoney((th.incomeTax + th.medicare) / 12, 'AUD')}/mo · ${formatMoney(th.incomeTax + th.medicare, 'AUD')}/yr'),
             if (th.taxable > 0)
@@ -128,29 +128,57 @@ class SettingsScreen extends StatelessWidget {
                 ),
               ),
             const Divider(height: 24),
+            DropdownButtonFormField<BudgetPeriod>(
+              key: ValueKey('$k-pay-period-${p.payPeriod.name}'),
+              value: p.payPeriod,
+              decoration: const InputDecoration(labelText: 'How often are you paid?'),
+              items: [for (final period in BudgetPeriod.values)
+                DropdownMenuItem(value: period, child: Text(period.label))],
+              onChanged: (period) {
+                if (period == null) return;
+                p.payPeriod = period;
+                s.save();
+              },
+            ),
             NumField(
-                key: ValueKey('$k-payslip'),
-                label: 'Take-home from your payslip, per month (optional)',
+                key: ValueKey('$k-payslip-${p.payPeriod.name}'),
+                label: 'Net pay per ${p.payPeriod.unit} (optional)',
+                decimals: 2,
                 prefix: 'A\$ ',
-                value: p.payslipMonthlyAud,
+                value: p.payPeriod.fromMonthly(p.payslipMonthlyAud),
                 onChanged: (v) {
-                  p.payslipMonthlyAud = v < 0 ? 0.0 : v;
+                  if (!v.isFinite) return;
+                  p.payslipMonthlyAud = p.payPeriod.toMonthly(v < 0 ? 0.0 : v);
                   s.save();
                 }),
             Padding(
               padding: const EdgeInsets.only(top: 4, bottom: 4),
               child: Callout(s.usingPayslip
                   ? 'Every screen now uses ${formatMoney(s.monthlyPay, 'AUD')}/month from your payslip. Set to 0 to go back to the estimate.'
-                  : 'Leave at 0 to use the estimate above. Once you get a payslip, type the net pay per month here so every screen uses your real number. Paid fortnightly? Net pay × 26 ÷ 12.'),
+                  : 'Leave at 0 to use estimated pay. Enter the net amount for your selected pay frequency; monthly plans are converted automatically.'),
             ),
             const SizedBox(height: 6),
+            DropdownButtonFormField<BudgetPeriod>(
+              key: ValueKey('$k-living-period-${p.livingCostPeriod.name}'),
+              value: p.livingCostPeriod,
+              decoration: const InputDecoration(labelText: 'Living costs input frequency'),
+              items: [for (final period in BudgetPeriod.values)
+                DropdownMenuItem(value: period, child: Text(period.label))],
+              onChanged: (period) {
+                if (period == null) return;
+                p.livingCostPeriod = period;
+                s.save();
+              },
+            ),
             NumField(
-                key: ValueKey('$k-spend'),
-                label: 'Monthly living costs estimate (used until you add transactions)',
+                key: ValueKey('$k-spend-${p.livingCostPeriod.name}'),
+                label: 'Estimated living costs per ${p.livingCostPeriod.unit}',
+                decimals: 2,
                 prefix: 'A\$ ',
-                value: p.monthlyExpenseEstimateAud,
+                value: p.livingCostPeriod.fromMonthly(p.monthlyExpenseEstimateAud),
                 onChanged: (v) {
-                  p.monthlyExpenseEstimateAud = v;
+                  if (!v.isFinite || v < 0) return;
+                  p.monthlyExpenseEstimateAud = p.livingCostPeriod.toMonthly(v);
                   s.save();
                 }),
           ]),
@@ -175,23 +203,40 @@ class SettingsScreen extends StatelessWidget {
           ]),
         ),
         SectionCard(
-          title: 'Monthly budgets (AUD)',
-          child: Column(children: [
+          title: 'Category budgets (AUD)',
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Choose a frequency for each category. Home spending comparisons use monthly equivalents. These budgets are separate from the payday living-cost estimate.'),
+            const SizedBox(height: 8),
             for (final c in kCategories.where((c) => !kNonSpending.contains(c)))
-              NumField(
-                key: ValueKey('$k-budget-$c'),
-                label: c,
-                prefix: 'A\$ ',
-                value: p.budgets[c] ?? 0.0,
-                onChanged: (v) {
-                  if (v <= 0) {
-                    p.budgets.remove(c);
-                  } else {
-                    p.budgets[c] = v;
-                  }
-                  s.save();
-                },
-              ),
+              Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+                Expanded(child: NumField(
+                  key: ValueKey('$k-budget-$c-${p.budgetPeriods[c]?.name}'),
+                  label: c,
+                  prefix: 'A\$ ',
+                  decimals: 2,
+                  value: (p.budgetPeriods[c] ?? BudgetPeriod.monthly).fromMonthly(p.budgets[c] ?? 0),
+                  onChanged: (v) {
+                    if (!v.isFinite) return;
+                    if (v <= 0) {
+                      p.budgets.remove(c);
+                    } else {
+                      p.budgets[c] = (p.budgetPeriods[c] ?? BudgetPeriod.monthly).toMonthly(v);
+                    }
+                    s.save();
+                  },
+                )),
+                const SizedBox(width: 8),
+                DropdownButton<BudgetPeriod>(
+                  value: p.budgetPeriods[c] ?? BudgetPeriod.monthly,
+                  items: [for (final period in BudgetPeriod.values)
+                    DropdownMenuItem(value: period, child: Text(period.label))],
+                  onChanged: (period) {
+                    if (period == null) return;
+                    p.budgetPeriods[c] = period;
+                    s.save();
+                  },
+                ),
+              ]),
           ]),
         ),
         SectionCard(
