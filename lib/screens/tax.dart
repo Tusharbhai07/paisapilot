@@ -171,14 +171,11 @@ class _AustraliaTabState extends State<_AustraliaTab> {
           if (e.foreignTaxOffset > 0)
             KV('Foreign income tax offset', '-${aud(e.foreignTaxOffset)}'),
           KV('Medicare levy (year)', aud(e.medicare)),
-          KV('Total tax for the year', aud(e.liability), bold: true),
-          if (e.usesActual)
-            KV('Tax withheld (actual ${aud(e.ytdWithheld)} + projected)',
-                aud(e.withheld))
-          else
-            KV('Estimated PAYG withheld', aud(e.withheld)),
+          KV('Tax you owe for the year', aud(e.liability), bold: true),
+          KV('Tax taken from your pay (${aud(e.ytdWithheld)} so far + rest of year)',
+              aud(e.withheld)),
           const Divider(),
-          KV(e.refund >= 0 ? 'Likely refund' : 'Likely to owe',
+          KV(e.refund >= 0 ? 'Difference: likely refund' : 'Difference: likely to owe',
               aud(e.refund.abs()),
               bold: true),
           const SizedBox(height: 8),

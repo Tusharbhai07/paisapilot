@@ -133,16 +133,47 @@ PerPay perPay(Employer e, List<Payslip> all) {
 
 double _cents(double v) => (v * 100).round() / 100;
 
+/// PAYG tax an employer should withhold from one pay of [gross], the way
+/// the ATO's withholding tables work: the pay is annualised, taxed at this
+/// year's rates (with LITO and the Medicare levy) and spread back over the
+/// pays, rounded to whole dollars.
+///
+/// [threshold]: the tax-free threshold is claimed at this job. Usually only
+/// the main job claims it; a second job then withholds from the first dollar
+/// as if the threshold were used up elsewhere, and without LITO.
+double expectedWithholding(double gross, PayFrequency f,
+    {bool threshold = true, bool medicareExempt = false, DateTime? on}) {
+  if (gross <= 0) return 0;
+  final fy = fyStartYearFor(on ?? DateTime.now());
+  final annual = gross * f.perYear;
+  double tax;
+  if (threshold) {
+    tax = math.max(0.0, auGrossTax(annual, fy) - auLito(annual));
+  } else {
+    final tf = auBrackets(fy).first.to; // the tax-free threshold
+    tax = auGrossTax(annual + tf, fy) - auGrossTax(tf, fy);
+  }
+  if (!medicareExempt) tax += annual * activeRules.medicareRate;
+  return (tax / f.perYear).roundToDouble();
+}
+
+/// True when [tax] withheld from one pay is far from what the tables give
+/// ([expected]): more than 10% (and at least A$20) either way.
+bool taxLooksWrong(double tax, double expected) =>
+    (tax - expected).abs() > math.max(20.0, expected * 0.10);
+
 /// One pay worked out from an annual salary, for a job with no payslip yet.
 /// [includesSuper]: the salary is a package that includes super.
 PerPay estimatePerPay(double annual, PayFrequency f,
-    {bool includesSuper = false, bool medicareExempt = false}) {
+    {bool includesSuper = false,
+    bool medicareExempt = false,
+    bool threshold = true}) {
   if (annual <= 0) return const PerPay(0, 0, 0, 0);
   final base = includesSuper ? annual / superDivisor : annual;
-  final th = auTakeHome(base, medicareExempt: medicareExempt);
   final n = f.perYear;
   final gross = _cents(base / n);
-  final tax = _cents((th.incomeTax + th.medicare) / n);
+  final tax = expectedWithholding(gross, f,
+      threshold: threshold, medicareExempt: medicareExempt);
   return PerPay(gross, tax, _cents(gross - tax),
       _cents(base * activeRules.superRate / n));
 }
@@ -440,14 +471,13 @@ bool migrateLegacyPay(Profile p, Map<String, dynamic> j) {
     p.employers.add(e);
   }
   if (other > 0) {
-    // A second job is taxed without the tax-free threshold (about 17%).
-    final tax = salary > 0
-        ? _cents(other * 0.17)
-        : estimatePerPay(other * 12, PayFrequency.monthly, medicareExempt: exempt)
-            .tax;
+    // A second job usually doesn't claim the tax-free threshold.
+    final tax = expectedWithholding(other, PayFrequency.monthly,
+        threshold: salary <= 0, medicareExempt: exempt);
     p.employers.add(Employer(
       name: 'Other work (tutoring, casual)',
       frequency: PayFrequency.monthly,
+      claimsThreshold: salary <= 0,
       grossPerPay: other,
       taxPerPay: tax,
       netPerPay: _cents(other - tax),
@@ -797,6 +827,18 @@ void reviewDrafts(Profile p, List<PayslipDraft> drafts, DateTime now) {
     }
     if (d.payDate != null && d.payDate!.isAfter(addDays(dateOnly(now), 7))) {
       d.problems.add('Pay date is in the future');
+    }
+    if (d.gross > 0 && !(e?.taxFree ?? false)) {
+      final f = e?.frequency ?? guessFrequency([d]);
+      final threshold = e?.claimsThreshold ?? true;
+      final want = expectedWithholding(d.gross, f,
+          threshold: threshold,
+          medicareExempt: p.tax.medicareExempt,
+          on: d.payDate);
+      if (taxLooksWrong(d.tax, want)) {
+        d.notes.add(
+            'Tax ${formatMoney(d.tax, 'AUD')} is unusual: the ATO tables give about ${formatMoney(want, 'AUD')} on ${formatMoney(d.gross, 'AUD')} ${f.label.toLowerCase()}${threshold ? '' : ' without the tax-free threshold'}. Check the payslip, or the tax-free threshold setting for this job.');
+      }
     }
     if (d.sourceText.trim().isNotEmpty) {
       final cents = amountsInText(d.sourceText);

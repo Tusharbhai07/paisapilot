@@ -175,7 +175,7 @@ class DashboardScreen extends StatelessWidget {
                 monthName: monthNames[now.month - 1],
                 gross: s.monthlyGross,
                 tax: (s.monthlyGross - incomeNow).clamp(0.0, double.infinity).toDouble(),
-                taxLabel: 'Tax and deductions',
+                taxLabel: 'Tax taken from pay',
                 spend: spend,
                 sent: sentNow,
                 onTaxTap: () => showTaxBreakdown(context,

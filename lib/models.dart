@@ -329,6 +329,7 @@ class Employer {
   bool remind; // reminder to upload the payslip on payday
   bool active; // false = no longer working here (history is kept)
   bool taxFree; // e.g. a scholarship stipend: no tax, not taxable income
+  bool claimsThreshold; // tax-free threshold claimed here (usually main job only)
   String superFund; // fund this employer pays super into (optional)
   // Usual amounts for one pay. Filled from the latest payslip; editable.
   double grossPerPay;
@@ -352,6 +353,7 @@ class Employer {
     this.remind = true,
     this.active = true,
     this.taxFree = false,
+    this.claimsThreshold = true,
     this.superFund = '',
     this.grossPerPay = 0,
     this.taxPerPay = 0,
@@ -374,6 +376,7 @@ class Employer {
         'remind': remind,
         'active': active,
         'taxFree': taxFree,
+        'claimsThreshold': claimsThreshold,
         'superFund': superFund,
         'grossPerPay': grossPerPay,
         'taxPerPay': taxPerPay,
@@ -399,6 +402,7 @@ class Employer {
         remind: j['remind'] != false,
         active: j['active'] != false,
         taxFree: j['taxFree'] == true,
+        claimsThreshold: j['claimsThreshold'] != false,
         superFund: '${j['superFund'] ?? ''}',
         grossPerPay: _d(j['grossPerPay']),
         taxPerPay: _d(j['taxPerPay']),

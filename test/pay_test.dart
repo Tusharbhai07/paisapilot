@@ -472,8 +472,8 @@ void main() {
     test('pay estimated from an annual salary', () {
       final u = estimatePerPay(85000, PayFrequency.fortnightly);
       expect(u.gross, closeTo(85000 / 26, 0.01));
-      // 16,020 tax + 1,700 Medicare a year (FY 2026-27 rules).
-      expect(u.tax * 26, closeTo(17720, 1));
+      // 16,020 tax + 1,700 Medicare a year ÷ 26, to whole dollars.
+      expect(u.tax, 682);
       expect(u.net, closeTo(u.gross - u.tax, 0.001));
       expect(u.superAmt, closeTo(85000 * 0.12 / 26, 0.01));
       final pkg = estimatePerPay(95200, PayFrequency.monthly, includesSuper: true);
@@ -497,6 +497,10 @@ void main() {
       expect(main.atoGross, 20000);
       expect(main.atoFy, 2026);
       expect(p.employers.last.grossPerPay, 400);
+      // Second job: no tax-free threshold. 4,800 a year taxed as if on top
+      // of 18,200: 720 + 96 Medicare = 816 ÷ 12.
+      expect(p.employers.last.claimsThreshold, isFalse);
+      expect(p.employers.last.taxPerPay, 68);
       expect(p.employers.last.frequency, PayFrequency.monthly);
       // Only once: it now has employers.
       expect(migrateLegacyPay(p, raw), isFalse);
@@ -510,6 +514,55 @@ void main() {
       final b = Profile.homeStarter();
       expect(b.employers.single.startDate, DateTime(2027, 2, 1));
       expect(yearlyTaxedGross(b), closeTo(75000, 1));
+    });
+  });
+
+  group('Tax withheld vs the ATO tables', () {
+    final on = DateTime(2026, 12, 14);
+    test('fortnightly, with and without the tax-free threshold', () {
+      // 52,000 a year: 4,020 + 2,100 - 220 LITO + 1,040 Medicare = 6,940.
+      expect(expectedWithholding(2000, PayFrequency.fortnightly, on: on), 267);
+      // Medicare exempt: 5,900 ÷ 26.
+      expect(
+          expectedWithholding(2000, PayFrequency.fortnightly,
+              medicareExempt: true, on: on),
+          227);
+      // No threshold: tax on 70,200 (11,580), no LITO, + 1,040 Medicare.
+      expect(
+          expectedWithholding(2000, PayFrequency.fortnightly,
+              threshold: false, on: on),
+          485);
+      expect(expectedWithholding(0, PayFrequency.weekly, on: on), 0);
+    });
+    test('what counts as wrong', () {
+      expect(taxLooksWrong(267, 267), isFalse);
+      expect(taxLooksWrong(285, 267), isFalse); // within 10%
+      expect(taxLooksWrong(400, 267), isTrue);
+      expect(taxLooksWrong(0, 267), isTrue);
+      expect(taxLooksWrong(15, 0), isFalse); // under A$20
+    });
+    test('a payslip with unusual tax gets a note, not a block', () {
+      final e = acme();
+      final p = Profile(name: 'Me', employers: [e]);
+      final odd = draft('a.pdf', date: dec11, tax: 400);
+      final fine = draft('b.pdf', date: nov27, tax: 267);
+      reviewDrafts(p, [odd, fine], now);
+      expect(odd.notes.any((n) => n.startsWith('Tax A\$400')), isTrue);
+      expect(odd.include, isTrue);
+      expect(fine.notes.any((n) => n.contains('unusual')), isFalse);
+      // The same tax is normal for a second job (no threshold).
+      e.claimsThreshold = false;
+      final second = draft('c.pdf', date: nov13, tax: 485);
+      reviewDrafts(p, [second], now);
+      expect(second.notes.any((n) => n.contains('unusual')), isFalse);
+    });
+    test('threshold setting survives a backup', () {
+      final e = acme()..claimsThreshold = false;
+      final back = Profile.fromJson(jsonDecode(
+              jsonEncode(Profile(name: 'Me', employers: [e]).toJson()))
+          as Map<String, dynamic>);
+      expect(back.employers.single.claimsThreshold, isFalse);
+      expect(Employer.fromJson({'name': 'Old'}).claimsThreshold, isTrue);
     });
   });
 }

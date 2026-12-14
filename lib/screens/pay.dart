@@ -174,7 +174,7 @@ class _YearCard extends StatelessWidget {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         StatRow([
           Stat('Earned (gross)', _aud(py.gross)),
-          Stat('Tax withheld', _aud(py.tax),
+          Stat('Tax taken from pay', _aud(py.tax),
               sub: py.gross > 0
                   ? '${(py.tax / py.gross * 100).toStringAsFixed(1)}% of gross'
                   : null),
@@ -188,10 +188,19 @@ class _YearCard extends StatelessWidget {
         const Divider(height: 20),
         KV('Whole year, projected', '${_aud(py.gross + py.projGross)} gross',
             bold: true),
-        KV('Tax withheld, projected', _aud(py.tax + py.projTax)),
+        KV('Tax taken from pay, projected', _aud(py.tax + py.projTax)),
+        Builder(builder: (context) {
+          final est = AppScope.of(context).auEstimate(py.fy);
+          return Column(children: [
+            KV('Tax you owe for the year (estimate)', _aud(est.liability)),
+            KV(est.refund >= 0 ? 'Difference: likely refund' : 'Difference: likely to owe',
+                _aud(est.refund.abs()),
+                bold: true),
+          ]);
+        }),
         const SizedBox(height: 6),
         Text(
-            'Projection: each job\'s usual pay × the paydays left before 30 June. Tax → Australia uses these numbers for your refund estimate.',
+            'Projection: each job\'s usual pay × the paydays left before 30 June. Tax taken from pay is what your employers withhold; tax you owe is worked out from your income. The difference is your refund (details in Tax → Australia).',
             style: small),
         const SizedBox(height: 10),
         const Callout(
@@ -245,6 +254,17 @@ class _EmployerTile extends StatelessWidget {
       }
     }
 
+    // Usual tax per pay against the ATO tables.
+    String? taxWarning;
+    if (!e.taxFree && job.usual.gross > 0) {
+      final want = expectedWithholding(job.usual.gross, e.frequency,
+          threshold: e.claimsThreshold, medicareExempt: s.p.tax.medicareExempt);
+      if (taxLooksWrong(job.usual.tax, want)) {
+        taxWarning =
+            'Usual tax ${_aud(job.usual.tax)} a pay looks unusual: the ATO tables give about ${_aud(want)} on ${_aud(job.usual.gross)} ${e.frequency.label.toLowerCase()}${e.claimsThreshold ? '' : ' without the tax-free threshold'}. Check your payslip, or the tax-free threshold setting (Edit).';
+      }
+    }
+
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
@@ -272,7 +292,7 @@ class _EmployerTile extends StatelessWidget {
           padding: const EdgeInsets.only(right: 8, top: 4),
           child: Column(children: [
             KV(e.taxFree ? 'Received so far' : 'Gross so far', _aud(job.gross)),
-            if (!e.taxFree) KV('Tax withheld', _aud(job.tax)),
+            if (!e.taxFree) KV('Tax taken from pay', _aud(job.tax)),
             if (!e.taxFree)
               KV('Super', job.superKnown ? _aud(job.superPaid) : 'not on payslips yet'),
             KV('In hand', _aud(job.net)),
@@ -289,6 +309,11 @@ class _EmployerTile extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(top: 8, right: 8),
             child: Callout(mismatch, warning: true),
+          ),
+        if (taxWarning != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8, right: 8),
+            child: Callout(taxWarning, warning: true),
           ),
         if (job.slips.isNotEmpty)
           Theme(
@@ -883,6 +908,25 @@ class _EmployerEditorState extends State<EmployerEditor> {
 
   Employer get e => widget.employer;
   int _rev = 0; // refreshes the pay fields after an estimate
+  // Tax withheld is worked out from gross (ATO tables) until the user types
+  // their own figure from a payslip.
+  late bool _autoTax = e.taxPerPay == 0 || e.taxPerPay == _expectedTax();
+
+  bool get _exempt => AppScope.of(context).p.tax.medicareExempt;
+
+  double _expectedTax() => e.taxFree
+      ? 0.0
+      : expectedWithholding(e.grossPerPay, e.frequency,
+          threshold: e.claimsThreshold, medicareExempt: _exempt);
+
+  /// Fills in tax and net from gross while tax is automatic.
+  void _recalc() {
+    if (!_autoTax || e.grossPerPay <= 0) return;
+    final t = _expectedTax();
+    e
+      ..taxPerPay = t
+      ..netPerPay = ((e.grossPerPay - t) * 100).round() / 100;
+  }
 
   @override
   void dispose() {
@@ -936,13 +980,16 @@ class _EmployerEditorState extends State<EmployerEditor> {
         double.tryParse(ctl.text.replaceAll(RegExp(r'[^0-9.]'), '')) ?? 0.0;
     if (ok != true || annual <= 0 || !mounted) return;
     final u = estimatePerPay(annual, e.frequency,
-        includesSuper: withSuper, medicareExempt: medicareExempt);
+        includesSuper: withSuper,
+        medicareExempt: medicareExempt,
+        threshold: e.claimsThreshold);
     setState(() {
       e
         ..grossPerPay = u.gross
         ..taxPerPay = e.taxFree ? 0.0 : u.tax
         ..netPerPay = e.taxFree ? u.gross : u.net
         ..superPerPay = e.taxFree ? 0.0 : u.superAmt;
+      _autoTax = true;
       _rev++;
     });
   }
@@ -1038,6 +1085,18 @@ class _EmployerEditorState extends State<EmployerEditor> {
           subtitle: const Text(
               'For example a research scholarship stipend. Not taxed and not part of your taxable income.'),
         ),
+        if (!e.taxFree)
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            value: e.claimsThreshold,
+            onChanged: (v) => setState(() {
+              e.claimsThreshold = v;
+              _recalc();
+            }),
+            title: const Text('Tax-free threshold claimed at this job'),
+            subtitle: const Text(
+                'Ticked on the TFN declaration you gave this employer. Usually on for your main job only; a second job withholds more tax.'),
+          ),
         const SizedBox(height: 4),
         Text('Paid', style: heading),
         const SizedBox(height: 6),
@@ -1047,7 +1106,10 @@ class _EmployerEditorState extends State<EmployerEditor> {
               ButtonSegment(value: f, label: Text(f.label)),
           ],
           selected: {e.frequency},
-          onSelectionChanged: (v) => setState(() => e.frequency = v.first),
+          onSelectionChanged: (v) => setState(() {
+            e.frequency = v.first;
+            _recalc();
+          }),
         ),
         _DateTile(
             label: 'A payday',
@@ -1108,15 +1170,35 @@ class _EmployerEditorState extends State<EmployerEditor> {
             prefix: 'A\$ ',
             decimals: 2,
             value: e.grossPerPay,
-            onChanged: (v) => e.grossPerPay = v),
+            onChanged: (v) => setState(() {
+                  e.grossPerPay = v;
+                  _recalc();
+                })),
         if (!e.taxFree) ...[
           NumField(
               key: ValueKey('tax$_rev'),
-              label: 'Tax withheld',
+              label: _autoTax
+                  ? 'Tax withheld (worked out from gross)'
+                  : 'Tax withheld (from your payslip)',
               prefix: 'A\$ ',
               decimals: 2,
               value: e.taxPerPay,
-              onChanged: (v) => e.taxPerPay = v),
+              onChanged: (v) => setState(() {
+                    e.taxPerPay = v;
+                    _autoTax = false;
+                  })),
+          _TaxCheck(
+              tax: e.taxPerPay,
+              gross: e.grossPerPay,
+              frequency: e.frequency,
+              threshold: e.claimsThreshold,
+              medicareExempt: _exempt,
+              auto: _autoTax,
+              onUseExpected: () => setState(() {
+                    _autoTax = true;
+                    _recalc();
+                    _rev++;
+                  })),
           NumField(
               key: ValueKey('net$_rev'),
               label: 'Net pay (in hand)',
@@ -1191,6 +1273,53 @@ class _EmployerEditorState extends State<EmployerEditor> {
                 border: OutlineInputBorder()),
           ),
         ],
+      ]),
+    );
+  }
+}
+
+/// Compares tax withheld with what the ATO tables give for that gross pay.
+class _TaxCheck extends StatelessWidget {
+  final double tax, gross;
+  final PayFrequency frequency;
+  final bool threshold, medicareExempt, auto;
+  final VoidCallback? onUseExpected;
+  const _TaxCheck(
+      {required this.tax,
+      required this.gross,
+      required this.frequency,
+      required this.threshold,
+      required this.medicareExempt,
+      required this.auto,
+      this.onUseExpected});
+
+  @override
+  Widget build(BuildContext context) {
+    if (gross <= 0) return const SizedBox.shrink();
+    final want = expectedWithholding(gross, frequency,
+        threshold: threshold, medicareExempt: medicareExempt);
+    final cs = Theme.of(context).colorScheme;
+    final small = Theme.of(context).textTheme.bodySmall;
+    if (auto || !taxLooksWrong(tax, want)) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 4),
+        child: Text(
+            auto
+                ? 'From the ATO withholding tables for ${_aud(gross)} ${frequency.label.toLowerCase()}${threshold ? '' : ', no tax-free threshold'}${medicareExempt ? ', Medicare exempt' : ''}. Type the figure from your payslip to replace it.'
+                : 'Matches the ATO tables (about ${_aud(want)}).',
+            style: small?.copyWith(color: cs.onSurfaceVariant)),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Callout(
+            'Expected about ${_aud(want)} for ${_aud(gross)} ${frequency.label.toLowerCase()}${threshold ? '' : ' without the tax-free threshold'}. Check the figure on your payslip, or whether you claimed the tax-free threshold at this job.',
+            warning: true),
+        if (onUseExpected != null)
+          TextButton(
+              onPressed: onUseExpected,
+              child: Text('Use ${_aud(want)} from the ATO tables')),
       ]),
     );
   }
@@ -1294,8 +1423,20 @@ class _PayslipEditorState extends State<PayslipEditor> {
             label: 'Pay date',
             value: d.payDate,
             onPick: (v) => setState(() => d.payDate = dateOnly(v))),
-        money('gross', 'Gross pay (this pay)', d.gross, (v) => d.gross = v),
-        money('tax', 'Tax withheld (PAYG)', d.tax, (v) => d.tax = v),
+        money('gross', 'Gross pay (this pay)', d.gross,
+            (v) => setState(() => d.gross = v)),
+        money('tax', 'Tax withheld (PAYG)', d.tax, (v) => setState(() => d.tax = v)),
+        Builder(builder: (context) {
+          final emp = _pick == _newKey ? null : s.p.employerById(_pick);
+          if (emp != null && emp.taxFree) return const SizedBox.shrink();
+          return _TaxCheck(
+              tax: d.tax,
+              gross: d.gross,
+              frequency: emp?.frequency ?? PayFrequency.fortnightly,
+              threshold: emp?.claimsThreshold ?? true,
+              medicareExempt: s.p.tax.medicareExempt,
+              auto: false);
+        }),
         money('net', 'Net pay (into your bank)', d.net, (v) => d.net = v),
         money('super', 'Employer super', d.superAmt, (v) => d.superAmt = v),
         money('free', 'Tax-free allowances or reimbursements', d.taxFree,
