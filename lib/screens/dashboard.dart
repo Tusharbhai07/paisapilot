@@ -24,7 +24,6 @@ class DashboardScreen extends StatelessWidget {
     final nextDeadlines = s.deadlines.take(2).toList();
     final (sentAud, gotInr, costInr) =
         s.remittanceStats(since: DateTime(DateTime.now().year - 1, DateTime.now().month, 1));
-    final payday = s.paydayPlan;
     final now = DateTime.now();
     final spend = s.spendByCategory(now);
     final cs = Theme.of(context).colorScheme;
@@ -133,8 +132,8 @@ class DashboardScreen extends StatelessWidget {
                   Row(children: [
                     _HeroStat(usingPayslip ? 'Take-home/mo (payslip)' : 'Take-home/mo (est.)',
                         aud(incomeNow)),
-                    _HeroStat('Sent to India', aud(sentNow)),
-                    _HeroStat('Left', aud(leftNow), warn: leftNow < 0),
+                    _HeroStat('Goal transfers', aud(sentNow)),
+                    _HeroStat('Est. left', aud(leftNow), warn: leftNow < 0),
                   ]),
                   Padding(
                     padding: const EdgeInsets.only(top: 10),
@@ -176,6 +175,7 @@ class DashboardScreen extends StatelessWidget {
                     onTap: () => openTxnEditor(context, category: 'Income')),
               ]),
             ),
+            _PaydayCard(state: s),
             // ------------------------------------------- where pay goes
             if (th.taxable > 0)
               PayFlowCard(
@@ -228,7 +228,7 @@ class DashboardScreen extends StatelessWidget {
             // ----------------------------------------------- recent activity
             if (recent.isNotEmpty)
               SectionCard(
-                title: 'Recent',
+                title: 'Recent activity',
                 child: Column(children: [
                   for (final x in recent.take(5))
                     TxnTile(x, onTap: () => openTxnEditor(context, existing: x)),
@@ -253,23 +253,6 @@ class DashboardScreen extends StatelessWidget {
                         d.daysFrom(DateTime.now()) == 0
                             ? 'today'
                             : 'in ${d.daysFrom(DateTime.now())} days'),
-                ]),
-              ),
-            if (s.monthlyPay > 0)
-              SectionCard(
-                title: 'Payday plan (each fortnight)',
-                child: Column(children: [
-                  for (final e in payday.entries)
-                    KV(e.key, aud(e.value),
-                        bold: e.key == 'Take-home pay' || e.key == 'Free to spend'),
-                  const SizedBox(height: 8),
-                  if ((payday['Free to spend'] ?? 0) < 0)
-                    const Callout(
-                        'Your goals take more than you earn each fortnight. Adjust the loan payment or home timeline in Plan.',
-                        warning: true)
-                  else
-                    const Callout(
-                        'On payday, move the loan and home amounts first, then spend what is left. One larger monthly transfer usually costs less than several small ones.'),
                 ]),
               ),
             if (sentAud > 0)
@@ -360,6 +343,82 @@ class DashboardScreen extends StatelessWidget {
         AccountKind.savings => Icons.savings_outlined,
         AccountKind.other => Icons.wallet,
       };
+}
+
+class _PaydayCard extends StatelessWidget {
+  final AppState state;
+  const _PaydayCard({required this.state});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = state;
+    final period = s.p.payPeriod;
+    final plan = s.paydayPlan;
+    final left = plan['Free to spend'] ?? 0.0;
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    String money(double value) => formatMoney(value, 'AUD');
+    return SectionCard(
+      title: 'Payday plan',
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Plan how much to set aside from each pay.', style: theme.textTheme.bodySmall),
+        const SizedBox(height: 12),
+        Wrap(spacing: 8, runSpacing: 4, children: [
+          for (final option in BudgetPeriod.values)
+            ChoiceChip(
+              label: Text(option.label),
+              selected: period == option,
+              onSelected: (selected) {
+                if (!selected) return;
+                s.p.payPeriod = option;
+                s.save();
+              },
+            ),
+        ]),
+        const SizedBox(height: 12),
+        if (s.monthlyPay <= 0)
+          const Text('Add your salary or net pay in Settings → Profile to create a plan.')
+        else ...[
+          if (!s.salaryStarted)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 8),
+              child: Text('Preview only — your salary has not started yet.'),
+            ),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: left < 0 ? cs.errorContainer : cs.primaryContainer,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(left < 0 ? 'Planned shortfall per ${period.unit}' : 'Unallocated per ${period.unit}',
+                style: TextStyle(color: left < 0 ? cs.onErrorContainer : cs.onPrimaryContainer)),
+              Text(money(left.abs()), style: theme.textTheme.headlineSmall?.copyWith(
+                fontWeight: FontWeight.w800,
+                color: left < 0 ? cs.onErrorContainer : cs.onPrimaryContainer)),
+            ]),
+          ),
+          const SizedBox(height: 12),
+          KV('Take-home pay (${s.usingPayslip ? 'payslip' : 'est.'})', money(plan['Take-home pay']!), bold: true),
+          const Divider(),
+          Text('Set aside each ${period.unit}', style: theme.textTheme.labelLarge),
+          const SizedBox(height: 6),
+          for (final entry in plan.entries)
+            if (entry.key != 'Take-home pay' && entry.key != 'Free to spend')
+              Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: KV(entry.key, money(entry.value))),
+          const Divider(),
+          Text('Average amounts using ${period.perYear} pay periods a year. Monthly bills and goals are spread across pays; their actual due dates do not change.', style: theme.textTheme.bodySmall),
+          const SizedBox(height: 8),
+          Text('This is a budget estimate, not your bank balance or a bill schedule.', style: theme.textTheme.bodySmall),
+          if (left < 0) ...[
+            const SizedBox(height: 8),
+            const Callout('Your planned expenses and goals exceed your pay. Review living costs and goals in Plan.', warning: true),
+          ],
+        ],
+      ]),
+    );
+  }
 }
 
 class _LoanCard extends StatelessWidget {
