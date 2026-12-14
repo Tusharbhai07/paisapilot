@@ -10,6 +10,30 @@ import 'package:paisapilot/services/categorizer.dart';
 import 'package:paisapilot/services/csv_import.dart';
 
 void main() {
+  group('Budget periods', () {
+    test('weekly and fortnightly equivalents preserve annual totals', () {
+      expect(BudgetPeriod.weekly.toMonthly(500), closeTo(2166.6667, 0.001));
+      expect(BudgetPeriod.fortnightly.fromMonthly(2166.6666667), closeTo(1000, 0.001));
+      for (final period in BudgetPeriod.values) {
+        expect(period.toMonthly(period.fromMonthly(3600)), closeTo(3600, 0.0001));
+      }
+    });
+    test('legacy profiles preserve monthly values and default frequency', () {
+      final p = Profile.fromJson({'name': 'Legacy', 'payslipMonthlyAud': 5200, 'budgets': {'Rent': 1800}});
+      expect(p.payPeriod, BudgetPeriod.fortnightly);
+      expect(p.payslipMonthlyAud, 5200);
+      expect(p.budgets['Rent'], 1800);
+      expect(p.budgetPeriods, isEmpty);
+      p.payPeriod = BudgetPeriod.weekly;
+      p.livingCostPeriod = BudgetPeriod.fortnightly;
+      p.budgetPeriods['Rent'] = BudgetPeriod.weekly;
+      final restored = Profile.fromJson(p.toJson());
+      expect(restored.payPeriod, BudgetPeriod.weekly);
+      expect(restored.livingCostPeriod, BudgetPeriod.fortnightly);
+      expect(restored.budgetPeriods['Rent'], BudgetPeriod.weekly);
+      expect(restored.payslipMonthlyAud, 5200);
+    });
+  });
   group('Australian tax', () {
     test('85k in FY2026-27', () {
       final t = auTakeHome(85000, on: DateTime(2026, 11, 22));
