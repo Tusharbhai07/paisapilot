@@ -373,9 +373,10 @@ class SettingsScreen extends StatelessWidget {
     } else if (result == 'save') {
       final ob = double.tryParse(opening.text.replaceAll(',', '')) ?? 0.0;
       final nm = name.text.trim().isEmpty ? kind.label : name.text.trim();
+      final acc = a ??
+          Account(name: nm, kind: kind, currency: currency, openingBalance: ob);
       if (a == null) {
-        s.p.accounts.add(Account(
-            name: nm, kind: kind, currency: currency, openingBalance: ob));
+        s.p.accounts.add(acc);
       } else {
         a
           ..name = nm
@@ -383,6 +384,7 @@ class SettingsScreen extends StatelessWidget {
           ..currency = currency
           ..openingBalance = ob;
       }
+      s.loanAccountChanged(acc); // keeps Plan → Loan in step
       s.save();
     }
   }

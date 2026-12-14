@@ -118,7 +118,44 @@ class AppState extends ChangeNotifier {
   static Profile _profileFrom(Map<String, dynamic> j) {
     final p = Profile.fromJson(j);
     migrateLegacyPay(p, j);
+    _loanAccountFromPlan(p); // older versions let the two drift apart
     return p;
+  }
+
+  // ------------------------------------------------------------------ loan
+  // The loan in Plan → Loan and the INR loan account under Accounts are the
+  // same loan: changing the balance in either place changes both.
+
+  static Account? _loanAccountOf(Profile p) {
+    for (final a in p.accounts) {
+      if (a.kind == AccountKind.loan && a.currency == 'INR') return a;
+    }
+    return null;
+  }
+
+  static double _txnSum(Profile p, Account a) => p.txns
+      .where((t) => t.accountId == a.id)
+      .fold(0.0, (s, t) => s + t.amount);
+
+  static void _loanAccountFromPlan(Profile p) {
+    final a = _loanAccountOf(p);
+    if (a == null || !p.loan.enabled) return;
+    a.openingBalance = -p.loan.balanceInr - _txnSum(p, a);
+  }
+
+  /// Plan → Loan: new outstanding balance.
+  void setLoanBalance(double v) {
+    p.loan.balanceInr = v;
+    _loanAccountFromPlan(p);
+    save();
+  }
+
+  /// After the loan account was edited under Accounts.
+  void loanAccountChanged(Account a) {
+    if (identical(_loanAccountOf(p), a)) {
+      final owed = -accountBalance(a);
+      p.loan.balanceInr = owed < 0 ? 0.0 : owed;
+    }
   }
 
   void importJson(String raw, {bool save = true}) {

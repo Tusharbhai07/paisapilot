@@ -91,10 +91,7 @@ class _LoanTab extends StatelessWidget {
               label: 'Outstanding balance',
               prefix: '₹ ',
               value: l.balanceInr,
-              onChanged: (v) {
-                l.balanceInr = v;
-                s.save();
-              }),
+              onChanged: s.setLoanBalance),
           NumField(
               label: 'Interest rate',
               suffix: '% p.a.',
