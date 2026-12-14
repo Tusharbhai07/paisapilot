@@ -9,6 +9,24 @@ double _d(dynamic v, [double fallback = 0]) =>
 int _i(dynamic v, [int fallback = 0]) =>
     v is num ? v.toInt() : (int.tryParse('$v') ?? fallback);
 
+/// Average annual budgeting periods, not a calendar of actual pay dates.
+enum BudgetPeriod {
+  weekly('Weekly', 'week', 52),
+  fortnightly('Fortnightly', 'fortnight', 26),
+  monthly('Monthly', 'month', 12);
+
+  const BudgetPeriod(this.label, this.unit, this.perYear);
+  final String label;
+  final String unit;
+  final int perYear;
+
+  double fromMonthly(double value) => value * 12 / perYear;
+  double toMonthly(double value) => value * perYear / 12;
+
+  static BudgetPeriod parse(dynamic value, BudgetPeriod fallback) =>
+      values.firstWhere((p) => p.name == value, orElse: () => fallback);
+}
+
 enum AccountKind { auBank, nre, nro, loan, savings, other }
 
 extension AccountKindX on AccountKind {
@@ -326,8 +344,11 @@ class Profile {
   double otherMonthlyIncomeAud; // tutoring/casual work (gross, taxed via PAYG)
   double emergencyFundAud; // cash buffer held in Australia
   double payslipMonthlyAud; // take-home from payslip per month; 0 = use estimate
+  BudgetPeriod payPeriod;
+  BudgetPeriod livingCostPeriod;
   TaxProfile tax;
   Map<String, double> budgets; // category -> monthly AUD budget
+  Map<String, BudgetPeriod> budgetPeriods;
   List<Account> accounts;
   List<Txn> txns;
   LoanGoal loan;
@@ -343,8 +364,11 @@ class Profile {
     this.otherMonthlyIncomeAud = 0,
     this.emergencyFundAud = 0,
     this.payslipMonthlyAud = 0,
+    this.payPeriod = BudgetPeriod.fortnightly,
+    this.livingCostPeriod = BudgetPeriod.monthly,
     TaxProfile? tax,
     Map<String, double>? budgets,
+    Map<String, BudgetPeriod>? budgetPeriods,
     List<Account>? accounts,
     List<Txn>? txns,
     LoanGoal? loan,
@@ -352,6 +376,7 @@ class Profile {
   })  : id = id ?? newId(),
         tax = tax ?? TaxProfile(),
         budgets = budgets ?? {},
+        budgetPeriods = budgetPeriods ?? {},
         accounts = accounts ?? [],
         txns = txns ?? [],
         loan = loan ?? LoanGoal(),
@@ -374,8 +399,11 @@ class Profile {
         'otherMonthlyIncomeAud': otherMonthlyIncomeAud,
         'emergencyFundAud': emergencyFundAud,
         'payslipMonthlyAud': payslipMonthlyAud,
+        'payPeriod': payPeriod.name,
+        'livingCostPeriod': livingCostPeriod.name,
         'tax': tax.toJson(),
         'budgets': budgets,
+        'budgetPeriods': budgetPeriods.map((k, v) => MapEntry(k, v.name)),
         'accounts': accounts.map((a) => a.toJson()).toList(),
         'txns': txns.map((t) => t.toJson()).toList(),
         'loan': loan.toJson(),
@@ -394,11 +422,15 @@ class Profile {
         otherMonthlyIncomeAud: _d(j['otherMonthlyIncomeAud']),
         emergencyFundAud: _d(j['emergencyFundAud']),
         payslipMonthlyAud: _d(j['payslipMonthlyAud']),
+        payPeriod: BudgetPeriod.parse(j['payPeriod'], BudgetPeriod.fortnightly),
+        livingCostPeriod: BudgetPeriod.parse(j['livingCostPeriod'], BudgetPeriod.monthly),
         tax: j['tax'] is Map
             ? TaxProfile.fromJson(Map<String, dynamic>.from(j['tax'] as Map))
             : TaxProfile(),
         budgets: ((j['budgets'] ?? {}) as Map)
             .map((k, v) => MapEntry('$k', _d(v))),
+        budgetPeriods: ((j['budgetPeriods'] ?? {}) as Map).map(
+            (k, v) => MapEntry('$k', BudgetPeriod.parse(v, BudgetPeriod.monthly))),
         accounts: ((j['accounts'] ?? []) as List)
             .map((e) => Account.fromJson(Map<String, dynamic>.from(e as Map)))
             .toList(),
