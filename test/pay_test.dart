@@ -522,16 +522,15 @@ void main() {
     test('fortnightly, with and without the tax-free threshold', () {
       // 52,000 a year: 4,020 + 2,100 - 220 LITO + 1,040 Medicare = 6,940.
       expect(expectedWithholding(2000, PayFrequency.fortnightly, on: on), 267);
-      // Medicare exempt: 5,900 ÷ 26.
-      expect(
-          expectedWithholding(2000, PayFrequency.fortnightly,
-              medicareExempt: true, on: on),
-          227);
       // No threshold: tax on 70,200 (11,580), no LITO, + 1,040 Medicare.
       expect(
           expectedWithholding(2000, PayFrequency.fortnightly,
               threshold: false, on: on),
           485);
+      // Medicare is withheld even for people who are exempt (refunded at tax
+      // time): 80,357 a year → 14,627 tax + 1,607 Medicare = 16,234 ÷ 26.
+      expect(expectedWithholding(3090.67, PayFrequency.fortnightly, on: on),
+          624);
       expect(expectedWithholding(0, PayFrequency.weekly, on: on), 0);
     });
     test('what counts as wrong', () {

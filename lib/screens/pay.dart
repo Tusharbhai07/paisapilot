@@ -258,7 +258,7 @@ class _EmployerTile extends StatelessWidget {
     String? taxWarning;
     if (!e.taxFree && job.usual.gross > 0) {
       final want = expectedWithholding(job.usual.gross, e.frequency,
-          threshold: e.claimsThreshold, medicareExempt: s.p.tax.medicareExempt);
+          threshold: e.claimsThreshold);
       if (taxLooksWrong(job.usual.tax, want)) {
         taxWarning =
             'Usual tax ${_aud(job.usual.tax)} a pay looks unusual: the ATO tables give about ${_aud(want)} on ${_aud(job.usual.gross)} ${e.frequency.label.toLowerCase()}${e.claimsThreshold ? '' : ' without the tax-free threshold'}. Check your payslip, or the tax-free threshold setting (Edit).';
@@ -912,12 +912,10 @@ class _EmployerEditorState extends State<EmployerEditor> {
   // their own figure from a payslip.
   late bool _autoTax = e.taxPerPay == 0 || e.taxPerPay == _expectedTax();
 
-  bool get _exempt => AppScope.of(context).p.tax.medicareExempt;
-
   double _expectedTax() => e.taxFree
       ? 0.0
       : expectedWithholding(e.grossPerPay, e.frequency,
-          threshold: e.claimsThreshold, medicareExempt: _exempt);
+          threshold: e.claimsThreshold);
 
   /// Fills in tax and net from gross while tax is automatic.
   void _recalc() {
@@ -939,7 +937,6 @@ class _EmployerEditorState extends State<EmployerEditor> {
   /// No payslip yet (e.g. a job that starts later): work out one pay from
   /// the annual salary in the offer.
   Future<void> _estimate() async {
-    final medicareExempt = AppScope.of(context).p.tax.medicareExempt;
     final ctl = TextEditingController();
     var withSuper = false;
     final ok = await showDialog<bool>(
@@ -981,7 +978,6 @@ class _EmployerEditorState extends State<EmployerEditor> {
     if (ok != true || annual <= 0 || !mounted) return;
     final u = estimatePerPay(annual, e.frequency,
         includesSuper: withSuper,
-        medicareExempt: medicareExempt,
         threshold: e.claimsThreshold);
     setState(() {
       e
@@ -1192,7 +1188,6 @@ class _EmployerEditorState extends State<EmployerEditor> {
               gross: e.grossPerPay,
               frequency: e.frequency,
               threshold: e.claimsThreshold,
-              medicareExempt: _exempt,
               auto: _autoTax,
               onUseExpected: () => setState(() {
                     _autoTax = true;
@@ -1282,14 +1277,13 @@ class _EmployerEditorState extends State<EmployerEditor> {
 class _TaxCheck extends StatelessWidget {
   final double tax, gross;
   final PayFrequency frequency;
-  final bool threshold, medicareExempt, auto;
+  final bool threshold, auto;
   final VoidCallback? onUseExpected;
   const _TaxCheck(
       {required this.tax,
       required this.gross,
       required this.frequency,
       required this.threshold,
-      required this.medicareExempt,
       required this.auto,
       this.onUseExpected});
 
@@ -1297,7 +1291,7 @@ class _TaxCheck extends StatelessWidget {
   Widget build(BuildContext context) {
     if (gross <= 0) return const SizedBox.shrink();
     final want = expectedWithholding(gross, frequency,
-        threshold: threshold, medicareExempt: medicareExempt);
+        threshold: threshold);
     final cs = Theme.of(context).colorScheme;
     final small = Theme.of(context).textTheme.bodySmall;
     if (auto || !taxLooksWrong(tax, want)) {
@@ -1305,7 +1299,7 @@ class _TaxCheck extends StatelessWidget {
         padding: const EdgeInsets.only(bottom: 4),
         child: Text(
             auto
-                ? 'From the ATO withholding tables for ${_aud(gross)} ${frequency.label.toLowerCase()}${threshold ? '' : ', no tax-free threshold'}${medicareExempt ? ', Medicare exempt' : ''}. Type the figure from your payslip to replace it.'
+                ? 'From the ATO withholding tables for ${_aud(gross)} ${frequency.label.toLowerCase()}${threshold ? '' : ', no tax-free threshold'}. Type the figure from your payslip to replace it.'
                 : 'Matches the ATO tables (about ${_aud(want)}).',
             style: small?.copyWith(color: cs.onSurfaceVariant)),
       );
@@ -1434,7 +1428,6 @@ class _PayslipEditorState extends State<PayslipEditor> {
               gross: d.gross,
               frequency: emp?.frequency ?? PayFrequency.fortnightly,
               threshold: emp?.claimsThreshold ?? true,
-              medicareExempt: s.p.tax.medicareExempt,
               auto: false);
         }),
         money('net', 'Net pay (into your bank)', d.net, (v) => d.net = v),

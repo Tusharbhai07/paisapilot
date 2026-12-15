@@ -142,7 +142,7 @@ double _cents(double v) => (v * 100).round() / 100;
 /// the main job claims it; a second job then withholds from the first dollar
 /// as if the threshold were used up elsewhere, and without LITO.
 double expectedWithholding(double gross, PayFrequency f,
-    {bool threshold = true, bool medicareExempt = false, DateTime? on}) {
+    {bool threshold = true, DateTime? on}) {
   if (gross <= 0) return 0;
   final fy = fyStartYearFor(on ?? DateTime.now());
   final annual = gross * f.perYear;
@@ -153,7 +153,9 @@ double expectedWithholding(double gross, PayFrequency f,
     final tf = auBrackets(fy).first.to; // the tax-free threshold
     tax = auGrossTax(annual + tf, fy) - auGrossTax(tf, fy);
   }
-  if (!medicareExempt) tax += annual * activeRules.medicareRate;
+  // Employers withhold the Medicare levy even from people who are exempt
+  // (most visa holders): the exemption comes back as a refund at tax time.
+  tax += annual * activeRules.medicareRate;
   return (tax / f.perYear).roundToDouble();
 }
 
@@ -165,15 +167,12 @@ bool taxLooksWrong(double tax, double expected) =>
 /// One pay worked out from an annual salary, for a job with no payslip yet.
 /// [includesSuper]: the salary is a package that includes super.
 PerPay estimatePerPay(double annual, PayFrequency f,
-    {bool includesSuper = false,
-    bool medicareExempt = false,
-    bool threshold = true}) {
+    {bool includesSuper = false, bool threshold = true}) {
   if (annual <= 0) return const PerPay(0, 0, 0, 0);
   final base = includesSuper ? annual / superDivisor : annual;
   final n = f.perYear;
   final gross = _cents(base / n);
-  final tax = expectedWithholding(gross, f,
-      threshold: threshold, medicareExempt: medicareExempt);
+  final tax = expectedWithholding(gross, f, threshold: threshold);
   return PerPay(gross, tax, _cents(gross - tax),
       _cents(base * activeRules.superRate / n));
 }
@@ -440,11 +439,10 @@ bool migrateLegacyPay(Profile p, Map<String, dynamic> j) {
   final salary = d(j['grossSalaryAud']);
   final other = d(j['otherMonthlyIncomeAud']);
   if (salary <= 0 && other <= 0) return false;
-  final exempt = p.tax.medicareExempt;
   if (salary > 0) {
     const f = PayFrequency.fortnightly;
     final u = estimatePerPay(salary, f,
-        includesSuper: j['salaryIncludesSuper'] == true, medicareExempt: exempt);
+        includesSuper: j['salaryIncludesSuper'] == true);
     final payslip = d(j['payslipMonthlyAud']); // typed-in take-home per month
     final net = payslip > 0 ? _cents(payslip * 12 / f.perYear) : u.net;
     final start = DateTime.tryParse('${j['salaryStart']}');
@@ -473,7 +471,7 @@ bool migrateLegacyPay(Profile p, Map<String, dynamic> j) {
   if (other > 0) {
     // A second job usually doesn't claim the tax-free threshold.
     final tax = expectedWithholding(other, PayFrequency.monthly,
-        threshold: salary <= 0, medicareExempt: exempt);
+        threshold: salary <= 0);
     p.employers.add(Employer(
       name: 'Other work (tutoring, casual)',
       frequency: PayFrequency.monthly,
@@ -832,9 +830,7 @@ void reviewDrafts(Profile p, List<PayslipDraft> drafts, DateTime now) {
       final f = e?.frequency ?? guessFrequency([d]);
       final threshold = e?.claimsThreshold ?? true;
       final want = expectedWithholding(d.gross, f,
-          threshold: threshold,
-          medicareExempt: p.tax.medicareExempt,
-          on: d.payDate);
+          threshold: threshold, on: d.payDate);
       if (taxLooksWrong(d.tax, want)) {
         d.notes.add(
             'Tax ${formatMoney(d.tax, 'AUD')} is unusual: the ATO tables give about ${formatMoney(want, 'AUD')} on ${formatMoney(d.gross, 'AUD')} ${f.label.toLowerCase()}${threshold ? '' : ' without the tax-free threshold'}. Check the payslip, or the tax-free threshold setting for this job.');
