@@ -604,9 +604,9 @@ class AppState extends ChangeNotifier {
   }
 
   // --------------------------------------------------------------- payday
-  /// Per-fortnight split of take-home pay.
+  /// Average allocation per selected pay period; not a due-date schedule.
   Map<String, double> get paydayPlan {
-    const k = 12 / 26;
+    final k = p.payPeriod.fromMonthly(1);
     final pay = monthlyPay * k;
     final living = avgMonthlySpend * k;
     final loan = p.loan.enabled ? p.loan.plannedMonthlyAud * k : 0.0;
@@ -619,9 +619,9 @@ class AppState extends ChangeNotifier {
     return {
       'Take-home pay': pay,
       'Living costs': living,
-      if (p.loan.enabled) 'Loan (send to NRE → Credila)': loan,
-      if (p.home.enabled) 'Home fund (send to NRE FD)': home,
-      if (buffer > 0) 'Emergency fund (AU savings)': buffer,
+      if (p.loan.enabled) 'Loan repayment reserve': loan,
+      if (p.home.enabled) 'Home savings reserve': home,
+      if (buffer > 0) 'Emergency savings': buffer,
       'Free to spend': left - buffer,
     };
   }
