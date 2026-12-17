@@ -10,10 +10,13 @@ import '../finance.dart';
 import '../models.dart';
 import '../state.dart';
 import '../config.dart';
-import '../services/claude_service.dart';
-import '../services/local_llm_service.dart';
+import '../services/bot.dart' show llmConfigFor;
+import '../services/llm.dart';
+import '../services/openrouter_auth.dart' show pickFreeModel;
 import '../rules.dart';
 import '../widgets/common.dart';
+import '../widgets/lock_gate.dart' show confirmOwner;
+import '../widgets/openrouter_signin.dart';
 import '../widgets/update_banner.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -175,6 +178,10 @@ class SettingsScreen extends StatelessWidget {
           title: 'AI advisor',
           child: const _AdvisorSettings(),
         ),
+        const SectionCard(
+          title: 'Security',
+          child: _SecuritySettings(),
+        ),
         SectionCard(
           title: 'Profiles',
           child: Column(children: [
@@ -224,11 +231,21 @@ class SettingsScreen extends StatelessWidget {
               icon: const Icon(Icons.copy),
               label: const Text('Copy backup to clipboard'),
               onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: s.exportJson()));
+                final text = s.exportJson();
+                await Clipboard.setData(ClipboardData(text: text));
+                // Other apps can read the clipboard: clear it after 2 minutes
+                // if it still holds the backup.
+                Future.delayed(const Duration(minutes: 2), () async {
+                  final now = await Clipboard.getData(Clipboard.kTextPlain);
+                  if (now?.text == text) {
+                    await Clipboard.setData(const ClipboardData(text: ''));
+                  }
+                });
                 if (context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                      duration: Duration(seconds: 8),
                       content: Text(
-                          'Backup copied (API key excluded). Paste it into a note or email to yourself.')));
+                          'Backup copied, without keys or sign-ins. It holds your financial data: paste it somewhere private (e.g. a note only you can see) within 2 minutes, then the clipboard is cleared.')));
                 }
               },
             ),
@@ -532,6 +549,7 @@ class _AdvisorSettings extends StatefulWidget {
 class _AdvisorSettingsState extends State<_AdvisorSettings> {
   String _status = '';
   bool _testing = false;
+  bool _advanced = false;
   int _preset = 0; // bumps to refresh the text fields after a preset tap
 
   InputDecoration _dec(String label, [String? help]) => InputDecoration(
@@ -541,159 +559,299 @@ class _AdvisorSettingsState extends State<_AdvisorSettings> {
       border: const OutlineInputBorder(),
       isDense: true);
 
+  Future<void> _test(AppState s) async {
+    setState(() {
+      _testing = true;
+      _status = 'Testing…';
+    });
+    String msg;
+    try {
+      final r = await Llm.step(llmConfigFor(s), 'You are a connection test.',
+          const [LlmMsg('user', 'Reply with just: OK')],
+          maxTokens: 400);
+      final t = r.text.isEmpty ? '(empty reply)' : r.text;
+      msg = 'Connected to ${s.aiName}. Model replied: ${t.length > 60 ? t.substring(0, 60) : t}';
+    } catch (e) {
+      msg = '$e';
+    }
+    if (mounted) {
+      setState(() {
+        _testing = false;
+        _status = msg;
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
-    final local = s.aiProvider == 'local';
+    final cs = Theme.of(context).colorScheme;
+    final signedIn = s.openRouterKey.trim().isNotEmpty;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      SegmentedButton<String>(
-        segments: const [
-          ButtonSegment(value: 'local', label: Text('Free (Groq / own server)')),
-          ButtonSegment(value: 'claude', label: Text('Claude API (paid)')),
-        ],
-        selected: {s.aiProvider},
-        onSelectionChanged: (v) {
-          s.aiProvider = v.first;
-          s.save();
-          setState(() => _status = '');
-        },
-      ),
-      const SizedBox(height: 12),
-      if (local) ...[
-        Wrap(spacing: 8, children: [
-          ChoiceChip(
-            label: const Text('Groq (free)'),
-            selected: s.usingGroq,
-            onSelected: (_) {
-              s.localBaseUrl = kGroqUrl;
-              s.localModel = kGroqModel;
+      // ---------------------------------------------- default: OpenRouter
+      Row(children: [
+        Icon(Icons.hub_outlined, color: cs.primary),
+        const SizedBox(width: 8),
+        const Expanded(
+            child: Text('OpenRouter (recommended)',
+                style: TextStyle(fontWeight: FontWeight.w700))),
+        if (s.effectiveProvider == 'openrouter')
+          const Chip(label: Text('In use'), visualDensity: VisualDensity.compact),
+      ]),
+      const SizedBox(height: 4),
+      const Text(
+          'Sign in with your own free OpenRouter account: no API key to copy. Uses free open-source models by default; '
+          'better models use your own OpenRouter credit.'),
+      const SizedBox(height: 10),
+      if (!signedIn)
+        FilledButton.icon(
+          icon: const Icon(Icons.login),
+          label: const Text('Sign in with OpenRouter'),
+          onPressed: () async {
+            await signInWithOpenRouter(context, s);
+            if (mounted) setState(() => _preset++);
+          },
+        )
+      else ...[
+        TextFormField(
+          key: ValueKey('ormodel-$_preset'),
+          initialValue: s.openRouterModel,
+          decoration: _dec('Model',
+              'Free models end in ":free". Any model on openrouter.ai/models works; paid ones use your credit.'),
+          onChanged: (v) {
+            s.openRouterModel = v.trim();
+            s.save();
+          },
+        ),
+        const SizedBox(height: 8),
+        Wrap(spacing: 8, runSpacing: 4, children: [
+          if (s.aiProvider != 'openrouter')
+            FilledButton.tonal(
+                onPressed: () {
+                  s.aiProvider = 'openrouter';
+                  s.save();
+                },
+                child: const Text('Use OpenRouter')),
+          OutlinedButton(
+            onPressed: () async {
+              final m = await pickFreeModel();
+              s.openRouterModel = m;
               s.save();
-              setState(() {
-                _preset++;
-                _status = '';
-              });
+              if (mounted) setState(() => _preset++);
             },
+            child: const Text('Pick the best free model'),
           ),
-          ChoiceChip(
-            label: const Text('My own server'),
-            selected: !s.usingGroq,
-            onSelected: (_) {
-              s.localBaseUrl = '';
-              s.localModel = 'qwen3:14b';
+          TextButton(
+            onPressed: () {
+              s.openRouterKey = '';
               s.save();
-              setState(() {
-                _preset++;
-                _status = '';
-              });
+              setState(() => _preset++);
+              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                  content: Text(
+                      'Signed out. To revoke the key completely, delete "PaisaPilot" at openrouter.ai/settings/keys.')));
             },
+            child: const Text('Sign out'),
           ),
         ]),
-        const SizedBox(height: 12),
-        if (s.usingGroq)
-          const Padding(
-            padding: EdgeInsets.only(bottom: 12),
-            child: Text(
-                'Free: create an API key at console.groq.com/keys and paste it below. Each person should use their own key.'),
-          ),
-        TextFormField(
-          key: ValueKey('localurl-$_preset'),
-          initialValue: s.localBaseUrl,
-          keyboardType: TextInputType.url,
-          decoration: _dec('Server address',
-              'e.g. https://gpu-server.your-tailnet.ts.net (from "tailscale serve"). Works with Ollama, vLLM or LM Studio.'),
-          onChanged: (v) {
-            s.localBaseUrl = v.trim();
-            s.save();
-          },
-        ),
-        const SizedBox(height: 12),
-        TextFormField(
-          key: ValueKey('localmodel-$_preset'),
-          initialValue: s.localModel,
-          decoration: _dec('Model name',
-              s.usingGroq ? 'Any model listed in your Groq console' : 'Exactly as on the server, e.g. qwen3:14b'),
-          onChanged: (v) {
-            s.localModel = v.trim();
-            s.save();
-          },
-        ),
-        const SizedBox(height: 12),
-        TextFormField(
-          key: ValueKey('localkey-$_preset'),
-          initialValue: s.localApiKey,
-          obscureText: true,
-          decoration: s.usingGroq
-              ? _dec('Groq API key', 'Stored only on this phone.')
-              : _dec('Server API key (optional)', 'Only if you set one on vLLM / LM Studio.'),
-          onChanged: (v) {
-            s.localApiKey = v.trim();
-            s.save();
-          },
-        ),
-      ] else ...[
-        TextFormField(
-          key: const ValueKey('claudekey'),
-          initialValue: s.apiKey,
-          obscureText: true,
-          decoration: _dec('Anthropic API key',
-              'Stored only on this phone. Create one at platform.claude.com; usage is billed per question.'),
-          onChanged: (v) {
-            s.apiKey = v.trim();
-            s.save();
-          },
-        ),
-        const SizedBox(height: 12),
-        TextFormField(
-          key: const ValueKey('claudemodel'),
-          initialValue: s.model,
-          decoration: _dec('Model'),
-          onChanged: (v) {
-            s.model = v.trim();
-            s.save();
-          },
-        ),
       ],
-      const SizedBox(height: 8),
+      const Divider(height: 28),
+      // ------------------------------------- advanced: pasted keys
+      InkWell(
+        onTap: () => setState(() => _advanced = !_advanced),
+        child: Row(children: [
+          const Expanded(
+              child: Text('Use an API key instead (advanced)',
+                  style: TextStyle(fontWeight: FontWeight.w600))),
+          Icon(_advanced ? Icons.expand_less : Icons.expand_more),
+        ]),
+      ),
+      if (_advanced) ...[
+        const SizedBox(height: 12),
+        SegmentedButton<String>(
+          segments: const [
+            ButtonSegment(value: 'openrouter', label: Text('OpenRouter')),
+            ButtonSegment(value: 'local', label: Text('Groq / own server')),
+            ButtonSegment(value: 'claude', label: Text('Claude')),
+          ],
+          selected: {s.aiProvider},
+          onSelectionChanged: (v) {
+            s.aiProvider = v.first;
+            s.save();
+            setState(() => _status = '');
+          },
+        ),
+        const SizedBox(height: 12),
+        if (s.aiProvider == 'local') ...[
+          Wrap(spacing: 8, children: [
+            ChoiceChip(
+              label: const Text('Groq'),
+              selected: s.usingGroq,
+              onSelected: (_) {
+                s.localBaseUrl = kGroqUrl;
+                s.localModel = kGroqModel;
+                s.save();
+                setState(() {
+                  _preset++;
+                  _status = '';
+                });
+              },
+            ),
+            ChoiceChip(
+              label: const Text('My own server'),
+              selected: !s.usingGroq,
+              onSelected: (_) {
+                s.localBaseUrl = '';
+                s.localModel = 'qwen3:14b';
+                s.save();
+                setState(() {
+                  _preset++;
+                  _status = '';
+                });
+              },
+            ),
+          ]),
+          const SizedBox(height: 12),
+          TextFormField(
+            key: ValueKey('localurl-$_preset'),
+            initialValue: s.localBaseUrl,
+            keyboardType: TextInputType.url,
+            autovalidateMode: AutovalidateMode.onUserInteraction,
+            validator: (v) => v == null || v.trim().isEmpty || AppState.isSafeAiUrl(v)
+                ? null
+                : 'Must start with https:// (http:// only for localhost)',
+            decoration: _dec('Server address',
+                'https:// only, e.g. https://gpu-server.your-tailnet.ts.net. Works with Ollama, vLLM or LM Studio.'),
+            onChanged: (v) {
+              s.localBaseUrl = v.trim();
+              s.save();
+            },
+          ),
+          const SizedBox(height: 12),
+          TextFormField(
+            key: ValueKey('localmodel-$_preset'),
+            initialValue: s.localModel,
+            decoration: _dec('Model name',
+                s.usingGroq ? 'Any model listed in your Groq console' : 'Exactly as on the server, e.g. qwen3:14b'),
+            onChanged: (v) {
+              s.localModel = v.trim();
+              s.save();
+            },
+          ),
+          const SizedBox(height: 12),
+          TextFormField(
+            key: ValueKey('localkey-$_preset'),
+            initialValue: s.localApiKey,
+            obscureText: true,
+            enableSuggestions: false,
+            autocorrect: false,
+            decoration: _dec(s.usingGroq ? 'Groq API key' : 'Server API key (optional)',
+                'Kept in this device\'s secure keychain, never in the app\'s data or backups.'),
+            onChanged: (v) {
+              s.localApiKey = v.trim();
+              s.save();
+            },
+          ),
+        ] else if (s.aiProvider == 'claude') ...[
+          TextFormField(
+            key: const ValueKey('claudekey'),
+            initialValue: s.apiKey,
+            obscureText: true,
+            enableSuggestions: false,
+            autocorrect: false,
+            decoration: _dec('Anthropic API key',
+                'Kept in this device\'s secure keychain. Create one at platform.claude.com; usage is billed per question. Claude can also read photos and scans of payslips.'),
+            onChanged: (v) {
+              s.apiKey = v.trim();
+              s.save();
+            },
+          ),
+          const SizedBox(height: 12),
+          TextFormField(
+            key: const ValueKey('claudemodel'),
+            initialValue: s.model,
+            decoration: _dec('Model'),
+            onChanged: (v) {
+              s.model = v.trim();
+              s.save();
+            },
+          ),
+        ] else
+          const Text('OpenRouter uses the sign-in above.'),
+      ],
+      const SizedBox(height: 12),
       OutlinedButton.icon(
         icon: const Icon(Icons.wifi_tethering),
         label: const Text('Test connection'),
-        onPressed: _testing
-            ? null
-            : () async {
-                setState(() {
-                  _testing = true;
-                  _status = 'Testing…';
-                });
-                String msg;
-                try {
-                  const hello = [ChatMsg('user', 'Reply with just: OK')];
-                  final r = local
-                      ? await LocalLlmService.chat(
-                          baseUrl: s.localBaseUrl,
-                          model: s.localModel,
-                          apiKey: s.localApiKey,
-                          system: 'You are a connection test.',
-                          history: hello,
-                          maxTokens: 400)
-                      : await ClaudeService.chat(
-                          apiKey: s.apiKey,
-                          model: s.model,
-                          system: 'You are a connection test.',
-                          history: hello);
-                  msg = 'Connected. Model replied: ${r.length > 60 ? r.substring(0, 60) : r}';
-                } catch (e) {
-                  msg = '$e';
-                }
-                if (mounted) {
-                  setState(() {
-                    _testing = false;
-                    _status = msg;
-                  });
-                }
-              },
+        onPressed: _testing || !s.advisorReady ? null : () => _test(s),
       ),
       if (_status.isNotEmpty)
         Padding(padding: const EdgeInsets.only(top: 6), child: Text(_status)),
+    ]);
+  }
+}
+
+class _SecuritySettings extends StatelessWidget {
+  const _SecuritySettings();
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    final cs = Theme.of(context).colorScheme;
+    Widget row(bool ok, String title, String detail) => ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: Icon(ok ? Icons.verified_user_outlined : Icons.warning_amber_rounded,
+              color: ok ? Colors.green : cs.error),
+          title: Text(title),
+          subtitle: Text(detail),
+        );
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      row(
+          s.dataEncrypted,
+          s.dataEncrypted ? 'Data encrypted on this device' : 'Data not encrypted',
+          s.dataEncrypted
+              ? 'AES-256 encryption; the key is in the system keychain.'
+              : 'This device\'s keychain isn\'t available, so the data file is stored as before (inside the app\'s private folder).'),
+      row(
+          s.secretsInKeychain,
+          s.secretsInKeychain ? 'Keys in the secure keychain' : 'Keys stored with app data',
+          s.secretsInKeychain
+              ? 'Sign-ins and API keys are never in the data file or backups.'
+              : 'The keychain isn\'t available on this device.'),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        secondary: const Icon(Icons.lock_outline),
+        title: const Text('App lock'),
+        subtitle: const Text(
+            'Ask for Face ID, Touch ID, fingerprint or your passcode when opening PaisaPilot, and after a minute away.'),
+        value: s.appLock,
+        onChanged: (v) async {
+          final messenger = ScaffoldMessenger.of(context);
+          // Prove the lock works before turning it on (or off).
+          final ok = await confirmOwner(v ? 'Turn on app lock' : 'Turn off app lock');
+          if (!ok) {
+            messenger.showSnackBar(const SnackBar(
+                content: Text(
+                    'Could not confirm it\'s you. Set up a passcode, fingerprint, Face ID or Touch ID on this device first.')));
+            return;
+          }
+          s.appLock = v;
+          s.save();
+        },
+      ),
+      if (s.aiConsent.isNotEmpty)
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.shield_outlined),
+          title: const Text('AI data sharing'),
+          subtitle: Text('You agreed for: ${s.aiConsent.map((k) => k.startsWith('local:') ? k.substring(6) : k).join(', ')}. '
+              'Withdraw to be asked again before anything is sent.'),
+          trailing: TextButton(
+              onPressed: () {
+                s.aiConsent.clear();
+                s.save();
+              },
+              child: const Text('Withdraw')),
+        ),
     ]);
   }
 }

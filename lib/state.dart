@@ -12,6 +12,9 @@ import 'rules.dart';
 import 'services/claude_service.dart';
 import 'config.dart';
 import 'services/fx_service.dart';
+import 'services/openrouter_auth.dart' show kOpenRouterBase, kOpenRouterFallbackModel;
+import 'services/secure_store.dart';
+import 'services/vault.dart';
 import 'services/reminders.dart';
 import 'services/update_service.dart';
 
@@ -24,42 +27,91 @@ class AppState extends ChangeNotifier {
   bool fxManual = false;
   String apiKey = '';
   String model = ClaudeService.defaultModel;
-  // Advisor provider: 'local' = any OpenAI-compatible endpoint (Groq free
-  // tier by default, or your own server), 'claude' = paid Claude API.
-  String aiProvider = 'local';
+  // Advisor provider: 'openrouter' = the user's own OpenRouter account
+  // (signed in, free open-source models by default), 'local' = any
+  // OpenAI-compatible endpoint with a pasted key (Groq, or your own server),
+  // 'claude' = a pasted Anthropic key.
+  String aiProvider = 'openrouter';
   String localBaseUrl = kGroqUrl;
   String localModel = kGroqModel;
   String localApiKey = '';
+  String openRouterKey = '';
+  String openRouterModel = kOpenRouterFallbackModel;
+  // AI services the user agreed to send data to (see the consent dialog).
+  Set<String> aiConsent = {};
+  // Ask for Face ID / Touch ID / fingerprint / passcode when opening the app.
+  bool appLock = false;
+
+  // Storage security, shown in Settings → Security.
+  bool dataEncrypted = false; // data file is AES-256-GCM encrypted
+  bool secretsInKeychain = false; // keys are in the keychain / Keystore
+  // The data file is encrypted but its key couldn't be read: nothing is
+  // shown or written until it unlocks.
+  bool storageLocked = false;
+  List<int>? _dataKey;
+  final Map<String, String> _savedSecrets = {};
 
   bool get usingGroq => localBaseUrl.contains('groq.com');
 
   bool get _localReady =>
       localBaseUrl.trim().isNotEmpty &&
       localModel.trim().isNotEmpty &&
-      (!usingGroq || localApiKey.trim().isNotEmpty);
+      (!usingGroq || localApiKey.trim().isNotEmpty) &&
+      _safeUrl(localBaseUrl);
 
-  /// The AI actually used: the one picked in Settings, or the other one when
-  /// only the other has a key (e.g. Claude picked but only a Groq key saved).
+  bool get _routerReady => openRouterKey.trim().isNotEmpty;
+  bool get _claudeReady => apiKey.trim().isNotEmpty;
+
+  bool _ready(String provider) => switch (provider) {
+        'openrouter' => _routerReady,
+        'claude' => _claudeReady,
+        _ => _localReady,
+      };
+
+  /// The AI actually used: the one picked in Settings, or else the first one
+  /// that is set up (e.g. Claude picked but only a Groq key saved).
   String get effectiveProvider {
-    if (aiProvider == 'claude' && apiKey.trim().isEmpty && _localReady) {
-      return 'local';
-    }
-    if (aiProvider == 'local' && !_localReady && apiKey.trim().isNotEmpty) {
-      return 'claude';
+    if (_ready(aiProvider)) return aiProvider;
+    for (final x in ['openrouter', 'local', 'claude']) {
+      if (_ready(x)) return x;
     }
     return aiProvider;
   }
 
   /// Short name of the AI in use, for the chat header.
-  String get aiName => effectiveProvider == 'claude'
-      ? 'Claude'
-      : usingGroq
-          ? 'Groq (free)'
-          : 'Your server';
+  String get aiName => switch (effectiveProvider) {
+        'claude' => 'Claude',
+        'openrouter' => 'OpenRouter',
+        _ => usingGroq ? 'Groq' : 'Your server',
+      };
 
-  bool get advisorReady => effectiveProvider == 'local'
-      ? _localReady
-      : apiKey.trim().isNotEmpty;
+  /// Who receives the data, for the consent dialog.
+  String get aiCompany => switch (effectiveProvider) {
+        'claude' => 'Anthropic (Claude)',
+        'openrouter' => 'OpenRouter and the model provider it routes to',
+        _ => usingGroq ? 'Groq' : 'your own server (${Uri.tryParse(localBaseUrl)?.host ?? localBaseUrl})',
+      };
+
+  bool get advisorReady => _ready(effectiveProvider);
+
+  /// Base URL and key for the OpenAI-compatible providers.
+  String get openAiBaseUrl =>
+      effectiveProvider == 'openrouter' ? kOpenRouterBase : localBaseUrl;
+  String get openAiKey =>
+      effectiveProvider == 'openrouter' ? openRouterKey : localApiKey;
+  String get openAiModel =>
+      effectiveProvider == 'openrouter' ? openRouterModel : localModel;
+
+  /// HTTPS only, except a server on this same device.
+  static bool _safeUrl(String url) {
+    final u = Uri.tryParse(url.trim());
+    if (u == null) return false;
+    if (u.scheme == 'https') return true;
+    return u.scheme == 'http' &&
+        (u.host == 'localhost' || u.host == '127.0.0.1' || u.host == '::1');
+  }
+
+  static bool isSafeAiUrl(String url) => _safeUrl(url);
   Map<String, List<ChatMsg>> chats = {};
   bool loaded = false;
   bool onboarded = false;
@@ -81,18 +133,123 @@ class AppState extends ChangeNotifier {
       orElse: () => profiles.first);
 
   // ---------------------------------------------------------------- storage
-  Future<File> _file() async {
+  Future<File> _file([String name = 'paisapilot.json']) async {
     final dir = await getApplicationDocumentsDirectory();
-    return File('${dir.path}/paisapilot.json');
+    return File('${dir.path}/$name');
+  }
+
+  Future<File> _vaultFile() => _file('paisapilot.vault');
+
+  static const _secretNames = {
+    'apiKey': 'paisapilot.anthropic_key',
+    'localApiKey': 'paisapilot.openai_compatible_key',
+    'openRouterKey': 'paisapilot.openrouter_key',
+  };
+
+  Map<String, String> get _secrets => {
+        'apiKey': apiKey,
+        'localApiKey': localApiKey,
+        'openRouterKey': openRouterKey,
+      };
+
+  void _setSecret(String k, String v) {
+    switch (k) {
+      case 'apiKey':
+        apiKey = v;
+      case 'localApiKey':
+        localApiKey = v;
+      case 'openRouterKey':
+        openRouterKey = v;
+    }
+  }
+
+  /// Reads the data file (decrypting it), then the keys from the keychain.
+  /// Moves older unencrypted files and keys into the secure storage.
+  Future<void> _readStorage() async {
+    final vault = await _vaultFile();
+    final plain = await _file();
+    List<int>? key;
+    var keychainOk = true;
+    try {
+      key = await readDataKey();
+    } catch (_) {
+      keychainOk = false;
+    }
+    if (await vault.exists()) {
+      if (key == null) {
+        // Never guess or overwrite: wait until the keychain lets us in.
+        storageLocked = true;
+        return;
+      }
+      String text;
+      try {
+        text = await openText(await vault.readAsBytes(), key);
+      } catch (_) {
+        // Wrong key or a damaged file: lock rather than start over on top.
+        storageLocked = true;
+        return;
+      }
+      importJson(text, save: false, trusted: true);
+      _dataKey = key;
+      dataEncrypted = true;
+    } else {
+      if (await plain.exists()) {
+        importJson(await plain.readAsString(), save: false, trusted: true);
+      }
+      if (keychainOk) {
+        _dataKey = key ?? await createDataKey();
+        dataEncrypted = _dataKey != null;
+      }
+    }
+    storageLocked = false;
+    // Keys: the keychain wins; keys still in an old file are moved over.
+    if (keychainOk) {
+      var moved = true;
+      for (final e in _secretNames.entries) {
+        String? v;
+        try {
+          v = await SecureStore.read(e.value);
+        } catch (_) {
+          moved = false;
+          continue;
+        }
+        final fromFile = _secrets[e.key]!;
+        if ((v == null || v.isEmpty) && fromFile.isNotEmpty) {
+          if (!await SecureStore.write(e.value, fromFile)) moved = false;
+          v = fromFile;
+        }
+        _setSecret(e.key, v ?? '');
+        _savedSecrets[e.key] = v ?? '';
+      }
+      secretsInKeychain = moved;
+    }
+    if (dataEncrypted || secretsInKeychain) {
+      await flush(); // rewrite without plain-text data or keys
+    }
+  }
+
+  /// After "Try again" on the locked screen.
+  Future<void> retryUnlock() => load();
+
+  /// Last resort on the locked screen: keeps the unreadable file (renamed,
+  /// never deleted) and starts with empty data, e.g. to restore a backup.
+  Future<void> setAsideLockedData() async {
+    final vault = await _vaultFile();
+    if (await vault.exists()) {
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      await vault.rename('${vault.path}.unreadable-$stamp');
+    }
+    await load();
   }
 
   Future<void> load() async {
     try {
-      final f = await _file();
-      if (await f.exists()) {
-        importJson(await f.readAsString(), save: false);
-      }
+      await _readStorage();
     } catch (_) {}
+    if (storageLocked) {
+      notifyListeners();
+      return;
+    }
     if (profiles.isEmpty) onboarded = false;
     if (rulesJson != null) _applyRules(rulesJson!);
     loaded = true;
@@ -121,12 +278,17 @@ class AppState extends ChangeNotifier {
         'fxUpdated': fxUpdated?.toIso8601String(),
         'fxSource': fxSource,
         'fxManual': fxManual,
-        'apiKey': apiKey,
+        // Keys go to the keychain; only kept here if it isn't available.
+        if (!secretsInKeychain) 'apiKey': apiKey,
         'model': model,
         'aiProvider': aiProvider,
         'localBaseUrl': localBaseUrl,
         'localModel': localModel,
-        'localApiKey': localApiKey,
+        if (!secretsInKeychain) 'localApiKey': localApiKey,
+        if (!secretsInKeychain) 'openRouterKey': openRouterKey,
+        'openRouterModel': openRouterModel,
+        'aiConsent': aiConsent.toList(),
+        'appLock': appLock,
         'rulesJson': rulesJson,
         'rulesFetchedAt': rulesFetchedAt?.toIso8601String(),
         'dismissedUpdate': dismissedUpdate,
@@ -183,7 +345,11 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  void importJson(String raw, {bool save = true}) {
+  /// Loads app data from JSON. [trusted]: our own data file. A backup the
+  /// user restores is not trusted: it can't change which AI service the app
+  /// talks to, its keys or the tax rules, so a tampered backup can't send
+  /// the user's data elsewhere.
+  void importJson(String raw, {bool save = true, bool trusted = false}) {
     final j = jsonDecode(raw) as Map<String, dynamic>;
     profiles = [
       for (final e in (j['profiles'] ?? []) as List)
@@ -199,13 +365,25 @@ class AppState extends ChangeNotifier {
     fxUpdated = DateTime.tryParse('${j['fxUpdated']}');
     fxSource = '${j['fxSource'] ?? 'saved'}';
     fxManual = j['fxManual'] == true;
-    if (j.containsKey('apiKey')) apiKey = '${j['apiKey'] ?? ''}';
-    model = '${j['model'] ?? ClaudeService.defaultModel}';
-    if (j['aiProvider'] is String) aiProvider = j['aiProvider'] as String;
-    if (j['localBaseUrl'] is String) localBaseUrl = j['localBaseUrl'] as String;
-    if (j['localModel'] is String) localModel = j['localModel'] as String;
-    if (j.containsKey('localApiKey')) localApiKey = '${j['localApiKey'] ?? ''}';
-    if (j['rulesJson'] is String) rulesJson = j['rulesJson'] as String;
+    if (trusted) {
+      if (j.containsKey('apiKey')) apiKey = '${j['apiKey'] ?? ''}';
+      model = '${j['model'] ?? ClaudeService.defaultModel}';
+      if (j['aiProvider'] is String) aiProvider = j['aiProvider'] as String;
+      if (j['localBaseUrl'] is String) localBaseUrl = j['localBaseUrl'] as String;
+      if (j['localModel'] is String) localModel = j['localModel'] as String;
+      if (j.containsKey('localApiKey')) localApiKey = '${j['localApiKey'] ?? ''}';
+      if (j.containsKey('openRouterKey')) {
+        openRouterKey = '${j['openRouterKey'] ?? ''}';
+      }
+      if (j['openRouterModel'] is String) {
+        openRouterModel = j['openRouterModel'] as String;
+      }
+      aiConsent = {
+        for (final x in (j['aiConsent'] as List? ?? const [])) '$x'
+      };
+      appLock = j['appLock'] == true;
+      if (j['rulesJson'] is String) rulesJson = j['rulesJson'] as String;
+    }
     rulesFetchedAt = DateTime.tryParse('${j['rulesFetchedAt']}');
     dismissedUpdate = '${j['dismissedUpdate'] ?? ''}';
     lastUpdateCheck = DateTime.tryParse('${j['lastUpdateCheck']}');
@@ -221,11 +399,14 @@ class AppState extends ChangeNotifier {
     if (save) this.save();
   }
 
-  /// Export without the API key, safe to share as a backup.
+  /// Export without keys or AI settings, safe to keep as a backup.
   String exportJson() {
     final j = toJson()
       ..remove('apiKey')
       ..remove('localApiKey')
+      ..remove('openRouterKey')
+      ..remove('localBaseUrl')
+      ..remove('aiConsent')
       ..remove('rulesJson');
     return const JsonEncoder.withIndent('  ').convert(j);
   }
@@ -243,10 +424,35 @@ class AppState extends ChangeNotifier {
   Future<void> flush() async {
     _saveTimer?.cancel();
     _saveTimer = null;
+    // Locked: the file on disk is newer than anything in memory.
+    if (storageLocked) return;
     try {
-      final f = await _file();
-      await f.writeAsString(jsonEncode(toJson()));
+      final text = jsonEncode(toJson());
+      if (dataEncrypted && _dataKey != null) {
+        final vault = await _vaultFile();
+        // Write a new file, then swap it in, so a crash never leaves half a file.
+        final tmp = File('${vault.path}.tmp');
+        await tmp.writeAsBytes(await sealText(text, _dataKey!), flush: true);
+        await tmp.rename(vault.path);
+        final plain = await _file();
+        if (await plain.exists()) await plain.delete();
+      } else {
+        final f = await _file();
+        final tmp = File('${f.path}.tmp');
+        await tmp.writeAsString(text, flush: true);
+        await tmp.rename(f.path);
+      }
     } catch (_) {}
+    // Keys that changed go to the keychain.
+    if (secretsInKeychain) {
+      for (final e in _secretNames.entries) {
+        final v = _secrets[e.key]!;
+        if (_savedSecrets[e.key] != v &&
+            await SecureStore.write(e.value, v)) {
+          _savedSecrets[e.key] = v;
+        }
+      }
+    }
   }
 
   // ---------------------------------------------------------------- updates

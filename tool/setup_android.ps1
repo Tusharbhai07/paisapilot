@@ -160,7 +160,21 @@ if (-not $x.Contains("ScheduledNotificationReceiver")) {
   Write-Host "Added payday reminder receivers."
 }
 $x = $x.Replace('android:label="paisapilot"', 'android:label="PaisaPilot"')
+# Security: the data file is encrypted with a key in the Android Keystore,
+# which cloud backup can't restore, so keep app data out of cloud backup.
+if (-not $x.Contains("android:allowBackup")) {
+  $i = $x.IndexOf("<application") + "<application".Length
+  $x = $x.Insert($i, "`n        android:allowBackup=`"false`"`n        android:fullBackupContent=`"false`"")
+}
 Write-Text $manifest $x
+
+# App lock (local_auth) needs a FragmentActivity.
+foreach ($f in Get-ChildItem "android/app/src/main/kotlin" -Recurse -Filter MainActivity.kt) {
+  $k = [IO.File]::ReadAllText($f.FullName)
+  $k = $k.Replace("import io.flutter.embedding.android.FlutterActivity", "import io.flutter.embedding.android.FlutterFragmentActivity")
+  $k = $k.Replace(": FlutterActivity()", ": FlutterFragmentActivity()")
+  [IO.File]::WriteAllText($f.FullName, $k)
+}
 
 # ------------------------------------------------- 4. reminder icon (+ keep rule)
 $src = (Resolve-Path "tool/android/res").Path

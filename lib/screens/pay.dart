@@ -9,6 +9,7 @@ import '../rules.dart';
 import '../services/payslip_reader.dart';
 import '../services/reminders.dart';
 import '../state.dart';
+import '../widgets/ai_consent.dart';
 import '../widgets/common.dart';
 
 String _aud(double v) => formatMoney(v, 'AUD');
@@ -581,7 +582,7 @@ Future<void> uploadPayslips(BuildContext context) async {
       builder: (ctx) => AlertDialog(
         title: const Text('Set up the AI service first'),
         content: const Text(
-            'PaisaPilot reads payslips with the AI service in Settings → AI advisor. A free Groq key is enough (console.groq.com/keys). You can type a payslip in instead.'),
+            'PaisaPilot reads payslips with the AI service in Settings → AI advisor. Sign in with a free OpenRouter account there. You can type a payslip in instead.'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx, false), child: const Text('OK')),
@@ -594,6 +595,7 @@ Future<void> uploadPayslips(BuildContext context) async {
     if (manual == true && context.mounted) await addPayslipManually(context);
     return;
   }
+  if (!await ensureAiConsent(context, s)) return;
   final res = await FilePicker.platform.pickFiles(
     allowMultiple: true,
     type: FileType.custom,

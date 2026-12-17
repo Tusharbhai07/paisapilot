@@ -18,6 +18,11 @@ dependencies:
   timezone: ^0.11.0
   # Reading text out of payslip PDFs (Syncfusion Community License)
   syncfusion_flutter_pdf: ^35.1.37
+  # Security: keys in the system keychain / Android Keystore, AES-GCM for the
+  # data file, Face ID / Touch ID / fingerprint app lock.
+  flutter_secure_storage: ^9.2.4
+  cryptography: ^2.7.0
+  local_auth: ^2.3.0
 
 dev_dependencies:
   flutter_test:

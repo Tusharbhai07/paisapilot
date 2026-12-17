@@ -11,6 +11,7 @@ import 'screens/transactions.dart';
 import 'services/reminders.dart';
 import 'state.dart';
 import 'theme.dart';
+import 'widgets/lock_gate.dart';
 import 'widgets/update_banner.dart';
 
 /// Lets a tapped payday reminder open the Pay tab from anywhere.
@@ -46,7 +47,7 @@ class PaisaPilotApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: buildTheme(Brightness.light),
       darkTheme: buildTheme(Brightness.dark),
-      builder: (context, child) => SideMargins(child: child!),
+      builder: (context, child) => LockGate(child: SideMargins(child: child!)),
       home: const Shell(),
     );
   }

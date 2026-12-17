@@ -96,7 +96,19 @@ if 'ScheduledNotificationReceiver' not in x:
         </receiver>
     ''' + x[i:]
 x = x.replace('android:label="paisapilot"', 'android:label="PaisaPilot"')
+# Security: the data file is encrypted with a key in the Android Keystore,
+# which cloud backup can't restore, so keep app data out of cloud backup.
+if 'android:allowBackup' not in x:
+    x = x.replace('<application', '<application\n        android:allowBackup="false"\n        android:fullBackupContent="false"', 1)
 open(manifest, 'w').write(x)
+# App lock (local_auth) needs a FragmentActivity.
+import glob
+for f in glob.glob('android/app/src/main/kotlin/**/MainActivity.kt', recursive=True):
+    k = open(f).read()
+    k = k.replace('import io.flutter.embedding.android.FlutterActivity',
+                  'import io.flutter.embedding.android.FlutterFragmentActivity')
+    k = k.replace(': FlutterActivity()', ': FlutterFragmentActivity()')
+    open(f, 'w').write(k)
 print("Gradle signing, SDK levels, desugaring and manifest updated.")
 PY
 # Reminder icon (and the rule that keeps it in release builds).

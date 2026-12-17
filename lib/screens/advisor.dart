@@ -5,7 +5,9 @@ import '../models.dart';
 import '../services/bot.dart';
 import '../services/statement_summary.dart';
 import '../state.dart';
+import '../widgets/ai_consent.dart';
 import '../widgets/markdown_text.dart';
+import '../widgets/openrouter_signin.dart';
 import 'settings.dart' show SettingsScreen;
 import 'transactions.dart' show pickAndImportStatement;
 
@@ -75,6 +77,7 @@ class _AdvisorScreenState extends State<AdvisorScreen> {
     var q = text.trim();
     if (_busy) return;
     if (q.isEmpty && _attachContext == null) return;
+    if (!await ensureAiConsent(context, s)) return;
     if (q.isEmpty) {
       q = 'Analyse this statement: where is my money going, anything unusual, and what should I change for my goals?';
     }
@@ -149,12 +152,31 @@ class _AdvisorScreenState extends State<AdvisorScreen> {
       builder: (ctx) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           ListTile(
+            leading: const Icon(Icons.hub_outlined),
+            title: const Text('OpenRouter (free, sign in)'),
+            subtitle: Text(s.openRouterKey.trim().isEmpty
+                ? 'Sign in with your own account · no key needed'
+                : 'Signed in · ${s.openRouterModel}'),
+            trailing: s.effectiveProvider == 'openrouter'
+                ? const Icon(Icons.check_circle)
+                : null,
+            onTap: () async {
+              Navigator.pop(ctx);
+              if (s.openRouterKey.trim().isEmpty) {
+                await signInWithOpenRouter(context, s);
+              } else {
+                s.aiProvider = 'openrouter';
+                s.save();
+              }
+            },
+          ),
+          ListTile(
             leading: const Icon(Icons.bolt_outlined),
-            title: const Text('Groq (free)'),
+            title: const Text('Groq (your key)'),
             subtitle: Text(s.localApiKey.trim().isEmpty
                 ? 'Needs a free key from console.groq.com/keys'
                 : 'Key saved · ${s.localModel}'),
-            trailing: s.effectiveProvider == 'local'
+            trailing: s.effectiveProvider == 'local' && s.usingGroq
                 ? const Icon(Icons.check_circle)
                 : null,
             onTap: () {
@@ -246,7 +268,9 @@ class _AdvisorScreenState extends State<AdvisorScreen> {
       ),
       body: Column(children: [
         if (!s.advisorReady)
-          _SetupBanner(onSettings: _openSettings, onPick: () => _pickAi(s)),
+          _SetupBanner(
+              onSignIn: () => signInWithOpenRouter(context, s),
+              onPick: () => _pickAi(s)),
         Expanded(
           child: history.isEmpty
               ? _Welcome(
@@ -367,8 +391,8 @@ class _BotAvatar extends StatelessWidget {
 }
 
 class _SetupBanner extends StatelessWidget {
-  final VoidCallback onSettings, onPick;
-  const _SetupBanner({required this.onSettings, required this.onPick});
+  final VoidCallback onSignIn, onPick;
+  const _SetupBanner({required this.onSignIn, required this.onPick});
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
@@ -381,17 +405,17 @@ class _SetupBanner extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Connect an AI to start chatting',
+        Text('Sign in to start chatting',
             style: TextStyle(
                 fontWeight: FontWeight.w700, color: cs.onTertiaryContainer)),
         const SizedBox(height: 4),
         Text(
-            'Groq is free: create a key at console.groq.com/keys and paste it in Settings → AI advisor. Or use your own Claude key.',
+            'Sign in with a free OpenRouter account: no API key needed, and your password never touches PaisaPilot.',
             style: TextStyle(color: cs.onTertiaryContainer)),
         const SizedBox(height: 8),
         Wrap(spacing: 8, children: [
-          FilledButton.tonal(onPressed: onSettings, child: const Text('Open Settings')),
-          TextButton(onPressed: onPick, child: const Text('Choose AI')),
+          FilledButton.tonal(onPressed: onSignIn, child: const Text('Sign in with OpenRouter')),
+          TextButton(onPressed: onPick, child: const Text('Other options')),
         ]),
       ]),
     );

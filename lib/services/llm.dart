@@ -195,6 +195,12 @@ LlmReply parseOpenAi(Map<String, dynamic> j) {
   return LlmReply(text, calls);
 }
 
+/// HTTPS, or plain HTTP only to a server on this same device.
+bool isSecureEndpoint(Uri u) =>
+    u.scheme == 'https' ||
+    (u.scheme == 'http' &&
+        (u.host == 'localhost' || u.host == '127.0.0.1' || u.host == '::1'));
+
 Uri _openAiEndpoint(String baseUrl) {
   var b = baseUrl.trim();
   while (b.endsWith('/')) {
@@ -232,11 +238,20 @@ class Llm {
           'Add your server address and model name in Settings → AI advisor.');
     }
     final url = _openAiEndpoint(c.baseUrl);
+    if (!isSecureEndpoint(url)) {
+      throw ClaudeException(
+          'For your security the AI server must use https:// (plain http:// is only allowed for a server on this device).');
+    }
     final key = '$url ${c.model}';
     final useTools = tools.isNotEmpty && !_noTools.contains(key);
     final headers = {
       'content-type': 'application/json',
       if (c.apiKey.trim().isNotEmpty) 'authorization': 'Bearer ${c.apiKey.trim()}',
+      // OpenRouter shows the app's name on the user's activity page.
+      if (url.host == 'openrouter.ai') ...{
+        'x-title': 'PaisaPilot',
+        'http-referer': 'https://github.com/Tusharbhai07/paisapilot',
+      },
     };
     var r = await _post(url, headers,
         openAiBody(c, system, msgs, useTools ? tools : const [], maxTokens),
@@ -290,8 +305,15 @@ class Llm {
     }
     if (r.statusCode == 401 || r.statusCode == 403) {
       throw ClaudeException(
-          'The ${claude ? 'Anthropic' : 'Groq / server'} API key was rejected. Check it in Settings → AI advisor.',
+          claude
+              ? 'The Anthropic API key was rejected. Check it in Settings → AI advisor.'
+              : 'The AI service did not accept your sign-in or key. Sign in again in Settings → AI advisor.',
           status: r.statusCode);
+    }
+    if (r.statusCode == 402) {
+      throw ClaudeException(
+          'Your OpenRouter account has no credit for this model. Pick a free model in Settings → AI advisor, or add credit at openrouter.ai.',
+          status: 402);
     }
     var msg = raw;
     try {
