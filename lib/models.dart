@@ -703,29 +703,79 @@ class Profile {
   }
 }
 
+/// A change the advisor proposed, shown as a card; saved only on Confirm.
+class BotAction {
+  final String tool;
+  final Map<String, dynamic> args;
+  final String summary;
+  String status; // pending / done / cancelled / failed
+  String? error;
+  BotAction(this.tool, this.args, this.summary,
+      {this.status = 'pending', this.error});
+
+  Map<String, dynamic> toJson() => {
+        'tool': tool,
+        'args': args,
+        'summary': summary,
+        'status': status,
+        if (error != null) 'error': error,
+      };
+  factory BotAction.fromJson(Map<String, dynamic> j) => BotAction(
+        '${j['tool']}',
+        j['args'] is Map ? Map<String, dynamic>.from(j['args'] as Map) : {},
+        '${j['summary'] ?? ''}',
+        status: '${j['status'] ?? 'pending'}',
+        error: j['error'] as String?,
+      );
+}
+
 class ChatMsg {
   final String role; // user / assistant
   final String text; // what the user sees
   final String? attachment; // label shown on the bubble, e.g. file name
   final String? context; // extra text sent to the AI (statement summary)
-  const ChatMsg(this.role, this.text, {this.attachment, this.context});
+  final List<BotAction> actions; // changes proposed in this reply
+  final List<String> used; // tools the advisor ran, e.g. "Loan calculator"
+  final bool error; // the reply is an error message, not an answer
+  const ChatMsg(this.role, this.text,
+      {this.attachment,
+      this.context,
+      this.actions = const [],
+      this.used = const [],
+      this.error = false});
 
-  /// What the AI receives for this message.
-  String get forModel =>
-      context == null || context!.isEmpty ? text : '$text\n\n$context';
+  /// What the AI receives for this message, including what became of any
+  /// changes it proposed.
+  String get forModel {
+    var t = context == null || context!.isEmpty ? text : '$text\n\n$context';
+    if (actions.isNotEmpty) {
+      t += '\n\n[Proposed changes: ${actions.map((a) => '${a.summary} → ${a.status}').join('; ')}]';
+    }
+    return t;
+  }
 
-  ChatMsg withoutContext() => ChatMsg(role, text, attachment: attachment);
+  ChatMsg withoutContext() => ChatMsg(role, text,
+      attachment: attachment, actions: actions, used: used, error: error);
 
   Map<String, dynamic> toJson() => {
         'role': role,
         'text': text,
         if (attachment != null) 'attachment': attachment,
         if (context != null) 'context': context,
+        if (actions.isNotEmpty) 'actions': actions.map((a) => a.toJson()).toList(),
+        if (used.isNotEmpty) 'used': used,
+        if (error) 'error': true,
       };
   factory ChatMsg.fromJson(Map<String, dynamic> j) => ChatMsg(
         '${j['role']}',
         '${j['text']}',
         attachment: j['attachment'] as String?,
         context: j['context'] as String?,
+        actions: [
+          for (final a in (j['actions'] as List? ?? const []))
+            if (a is Map) BotAction.fromJson(Map<String, dynamic>.from(a))
+        ],
+        used: [for (final u in (j['used'] as List? ?? const [])) '$u'],
+        error: j['error'] == true,
       );
 }

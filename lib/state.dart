@@ -33,10 +33,32 @@ class AppState extends ChangeNotifier {
 
   bool get usingGroq => localBaseUrl.contains('groq.com');
 
-  bool get advisorReady => aiProvider == 'local'
-      ? localBaseUrl.trim().isNotEmpty &&
-          localModel.trim().isNotEmpty &&
-          (!usingGroq || localApiKey.trim().isNotEmpty)
+  bool get _localReady =>
+      localBaseUrl.trim().isNotEmpty &&
+      localModel.trim().isNotEmpty &&
+      (!usingGroq || localApiKey.trim().isNotEmpty);
+
+  /// The AI actually used: the one picked in Settings, or the other one when
+  /// only the other has a key (e.g. Claude picked but only a Groq key saved).
+  String get effectiveProvider {
+    if (aiProvider == 'claude' && apiKey.trim().isEmpty && _localReady) {
+      return 'local';
+    }
+    if (aiProvider == 'local' && !_localReady && apiKey.trim().isNotEmpty) {
+      return 'claude';
+    }
+    return aiProvider;
+  }
+
+  /// Short name of the AI in use, for the chat header.
+  String get aiName => effectiveProvider == 'claude'
+      ? 'Claude'
+      : usingGroq
+          ? 'Groq (free)'
+          : 'Your server';
+
+  bool get advisorReady => effectiveProvider == 'local'
+      ? _localReady
       : apiKey.trim().isNotEmpty;
   Map<String, List<ChatMsg>> chats = {};
   bool loaded = false;
@@ -149,6 +171,9 @@ class AppState extends ChangeNotifier {
     _loanAccountFromPlan(p);
     save();
   }
+
+  /// Moves the loan account to match Plan → Loan, without saving.
+  void syncLoanAccount() => _loanAccountFromPlan(p);
 
   /// After the loan account was edited under Accounts.
   void loanAccountChanged(Account a) {

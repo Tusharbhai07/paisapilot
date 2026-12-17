@@ -69,7 +69,7 @@ class PayslipReader {
         return [PayslipDraft(fileName: name, error: 'The file is empty.')];
       }
       final ext = name.contains('.') ? name.split('.').last.toLowerCase() : '';
-      final claude = s.aiProvider != 'local';
+      final claude = s.effectiveProvider != 'local';
       List<PayslipDraft> out;
       if (ext == 'pdf') {
         List<String> pages;
@@ -184,7 +184,7 @@ class PayslipReader {
       Map<String, dynamic>? block, void Function(String)? onStatus) async {
     for (var attempt = 0;; attempt++) {
       try {
-        if (s.aiProvider == 'local') {
+        if (s.effectiveProvider == 'local') {
           return await LocalLlmService.chat(
             baseUrl: s.localBaseUrl,
             model: s.localModel,
