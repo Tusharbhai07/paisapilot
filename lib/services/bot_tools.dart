@@ -409,7 +409,7 @@ Proposal _updateLoan(AppState s, Map<String, dynamic> a) {
     if (target != null) 'target ${target.round()} months',
   ];
   if (parts.isEmpty) throw ToolError('Give at least one value to change.');
-  if (rate != null && (rate <= 0 || rate > 40)) {
+  if (rate != null && (rate < 1 || rate > 40)) {
     throw ToolError('annual_rate_percent looks wrong: give it as a percent, e.g. 10.5');
   }
   return Proposal('Update loan: ${parts.join(', ')}', (s) {
